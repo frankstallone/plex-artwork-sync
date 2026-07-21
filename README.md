@@ -2,6 +2,8 @@
 
 Deterministic, creator-ranked [MediUX](https://mediux.pro/) artwork sync for Plex.
 
+Not affiliated with Plex or MediUX. Artwork remains the work of its respective creators; this tool automates selecting it for a user's own Plex library.
+
 The tool keeps a local SQLite inventory of Plex movies and shows. A normal sync compares Plex with the last successful snapshot and touches only new or changed items. It does not run in the background and does not install a scheduler.
 
 ## Safety model
