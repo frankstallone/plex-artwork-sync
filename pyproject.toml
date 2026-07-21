@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plex-artwork-sync"
+version = "0.1.0"
+description = "Deterministic, ranked MediUX artwork sync for Plex"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Frank Stallone" }]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Programming Language :: Python :: 3",
+  "Topic :: Multimedia :: Graphics",
+]
+dependencies = []
+
+[project.scripts]
+plex-artwork-sync = "plex_artwork_sync.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

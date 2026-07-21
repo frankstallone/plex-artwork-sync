@@ -1,0 +1,14 @@
+[plex]
+url = "http://127.0.0.1:32400"
+# Prefer PLEX_TOKEN or macOS token discovery. Avoid committing a token.
+# token = ""
+
+[mediux]
+creators = [
+  "Pejamas",
+  "willtong93",
+  "cundallini",
+  "MiniZaki",
+  "Tiederian",
+  "EVERGREEN",
+]
