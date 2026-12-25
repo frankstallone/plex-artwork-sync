@@ -34,12 +34,19 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("diff", help="Show new and changed Plex items")
     commands.add_parser("runs", help="Show recent sync runs")
     sync = commands.add_parser("sync", help="Apply artwork to the current diff")
-    sync.add_argument("--dry-run", action="store_true", help="Plan without uploads or state changes")
+    sync.add_argument("--dry-run", action="store_true", help="Plan without uploads or snapshot changes")
     sync.add_argument("--title", help="Target one exact Plex title")
     sync.add_argument("--force", action="store_true", help="Process --title even when it is unchanged")
     audit = commands.add_parser("poster-audit", help="Measure the selected movie posters with Blood")
     audit.add_argument("--section", default="Movies")
     audit.add_argument("--below", type=int, default=500)
+    art = commands.add_parser("artwork-audit", allow_abbrev=False,
+                              help="Check selected movie, show and season posters and backdrops")
+    art.add_argument("--section", action="append", help="Exact library, repeatable (default: Movies and TV Shows)")
+    art.add_argument("--poster-below", type=int, default=500, help="Poster width cutoff in pixels (default: 500)")
+    art.add_argument("--backdrop-below", type=int, default=1280, help="Backdrop width cutoff in pixels (default: 1280)")
+    art.add_argument("--output", type=Path, help="Fresh private directory for HTML, previews and full JSON")
+    art.add_argument("--limit", type=int, default=24, help="Preview count per artwork type (default: 24)")
     draft = commands.add_parser("poster-draft", allow_abbrev=False, help="Preview a Blood poster plan or explicitly submit it")
     draft.add_argument("--section", default="Movies")
     draft.add_argument("--title", required=True)
@@ -62,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if getattr(args, "force", False) and not getattr(args, "title", None):
         parser.error("--force requires --title")
+    if args.command == "artwork-audit":
+        if not all(0 < n <= 2**31 - 1 for n in (args.limit, args.poster_below, args.backdrop_below)):
+            parser.error("Specify positive 32-bit widths and preview limit")
+        if args.section and len(set(args.section)) != len(args.section):
+            parser.error("Specify each section once")
     if args.command == "poster-draft":
         if args.thinking_level and args.model != "nano_banana_3":
             parser.error("--thinking-level applies only to Nano Banana 3")
@@ -70,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.year is not None and args.year <= 0:
             parser.error("--year must be positive")
     try:
-        if args.command in {"poster-draft", "poster-audit"}:
+        if args.command in {"poster-draft", "poster-audit", "artwork-audit"}:
             from . import posters
 
             try:

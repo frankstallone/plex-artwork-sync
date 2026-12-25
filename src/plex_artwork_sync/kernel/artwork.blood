@@ -1,0 +1,115 @@
+namespace plex_inventory
+
+@derive(std.Json)
+priv struct Subject {
+    key: str
+    kind: str
+    title: str
+    year: str
+    parent: str
+    parent_key: str
+    season: str
+    thumb: str
+    art: str
+}
+
+// Plex can send numeric identifiers and years as strings.
+priv fn scalar(row: std.json.Cursor, name: str) -> str fails { std.json.Bad } {
+    let .Some(value) = row.opt_field(name)? else { return "" }
+    if value.kind()? is .Number {
+        let n = value.as_i64()?
+        return "$n"
+    }
+    row.opt_str(name)? ?? ""
+}
+
+priv fn subjects(opt: Options, body: [u8]) -> str fails { std.json.Bad, Refused } {
+    let validator = std.json.Pull.with_surrogates(body, .Reject)
+    validator.skip_value()?
+    if !validator.at_end() { fail Refused { message: "Malformed artwork inventory" } }
+    let container = std.json.Cursor.new(body).field("MediaContainer")?
+    let directory = opt.action == "library"
+    let results: Vec<Subject> = []
+    let total = scalar(container, "totalSize")?
+    let size = scalar(container, "size")?
+    let .Some(rows) = container.opt_field(if directory { "Directory" } else { "Metadata" })? else {
+        if !directory && size == "0" && (total.is_empty() || total == "0") { return "[]" }
+        fail Refused { message: "Missing Plex inventory" }
+    }
+    let count: u64 = 0
+    while rows.next_elem()? is .Some(row) {
+        count += 1
+        let kind = row.str_or("type", "")?
+        if directory {
+            if kind != "movie" && kind != "show" { continue }
+            if row.str_or("title", "")? != opt.section { continue }
+        } else if kind != opt.mode || (kind != "movie" && kind != "show" && kind != "season") {
+            continue
+        }
+        let key = scalar(row, if directory { "key" } else { "ratingKey" })?
+        if !digits(key) { fail Refused { message: "Invalid artwork item key" } }
+        let year_field = if kind == "season" { "parentYear" } else { "year" }
+        results.push(Subject {
+            key: move key, kind: move kind, title: row.field("title")?.as_str()?,
+            year: scalar(row, year_field)?, parent: row.opt_str("parentTitle")? ?? "",
+            parent_key: scalar(row, "parentRatingKey")?, season: scalar(row, "index")?,
+            thumb: row.opt_str("thumb")? ?? "", art: row.opt_str("art")? ?? ""
+        })
+    }
+    if directory && results.len() != 1 { fail Refused { message: "Specify one exact movie or TV section" } }
+    if !directory && ((!total.is_empty() && total != "$count") || (!size.is_empty() && size != "$count")) {
+        fail Refused { message: "Incomplete Plex artwork inventory" }
+    }
+    std.json.encode(results)
+}
+
+@derive(std.Json)
+priv struct Sample {
+    position: u64
+    present: bool
+    width: u64
+    height: u64
+    status: str = ""
+    rank: u64 = 0
+}
+
+// One sorted stream per artwork type. Ties retain Plex enumeration order.
+priv fn classify(opt: Options, body: [u8]) -> str fails { std.json.Bad, Refused } {
+    if opt.below <= 0 { fail Refused { message: "Specify a positive artwork threshold" } }
+    let rows = std.json.decode_bytes<Vec<Sample>>(body)?
+    rows.sort_by { a, b =>
+        if a.width < b.width || (a.width == b.width && a.position < b.position) {
+            .Less
+        } else if a.width == b.width && a.position == b.position {
+            .Equal
+        } else {
+            .Greater
+        }
+    }
+    let rank: u64 = 0
+    let results: Vec<Sample> = []
+    for row in rows {
+        let entry = row.clone()
+        entry.rank = 0
+        if !row.present {
+            entry.status = "missing"
+        } else if row.width == 0 || row.height == 0 {
+            entry.status = "unreadable"
+        } else if row.width < opt.below.to_u64() {
+            entry.status = "low"
+            rank += 1
+            entry.rank = rank
+        } else {
+            entry.status = "ok"
+        }
+        results.push(move entry)
+    }
+    std.json.encode(results)
+}
+
+test "width cutoff is exclusive and equal sizes follow source order" {
+    let o = std.json.decode<Options>(r#"{"action":"classify","below":50}"#)?
+    let data = r#"[{"position":1,"present":true,"width":40,"height":60},{"position":0,"present":true,"width":40,"height":60},{"position":2,"present":true,"width":50,"height":60}]"#
+    let r = std.json.decode<Vec<Sample>>(classify(o, data)?)?
+    assert r[0].position == 0 && r[0].rank == 1 && r[1].rank == 2 && r[2].status == "ok"
+}

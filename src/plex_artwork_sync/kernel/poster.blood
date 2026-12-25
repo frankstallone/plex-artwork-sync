@@ -173,6 +173,8 @@ priv fn dispatch(data: [u8]) -> str needs { ImageProvider, std.sys.Fs }
     if opt.action == "section" || opt.action == "select" || opt.action == "list" {
         return select_movies(opt, body)?
     }
+    if opt.action == "library" || opt.action == "subjects" { return subjects(opt, body)? }
+    if opt.action == "classify" { return classify(opt, body)? }
     if opt.action == "audit" { return audit(opt, body)? }
     if opt.action == "draft" { return draft(opt, body)? }
     fail Refused { message: "Unknown poster request" }
