@@ -1,0 +1,49 @@
+namespace inventory
+
+@derive(Copy)
+priv struct Span {
+    start: u64
+    end: u64
+}
+
+priv struct Row {
+    key: str
+    fields: Span
+}
+
+// Each row has a pair of little-endian byte counts, then fields and key.
+// Keep offsets into the caller's immutable buffer instead of copying titles.
+priv fn read(mut reader: std.bytes.Reader) -> Option<Row> {
+    let .Some(k) = reader.u32_le() else { return .None }
+    let .Some(n) = reader.u32_le() else { return .None }
+    let start = reader.pos()
+    let .Some(_) = reader.skip(n.to_u64()) else { return .None }
+    let end = reader.pos()
+    let .Some(bytes) = reader.take(k.to_u64()) else { return .None }
+    let key = std.text.from_utf8_slice(bytes) ?? { return .None }
+    .Some(Row { key: move key, fields: Span { start, end } })
+}
+
+// 1 means the whole result is valid. Reject malformed inputs as a unit.
+@export("inventory_diff_v1")
+pub fn diff(prior: [u8], current: [u8], mut result: [u8]) -> u8 {
+    provide { std.sys.Host } {
+        let index = std.SecureMap.with_capacity<str, Span>(result.len()) ?? { return 0 }
+        let old = std.bytes.Reader.new(prior)
+        while !old.is_empty() {
+            let .Some(row) = read(mut old) else { return 0 }
+            index.insert(move row.key, row.fields)
+        }
+        let now = std.bytes.Reader.new(current)
+        for flag in mut result {
+            let .Some(row) = read(mut now) else { return 0 }
+            if index.get_view(row.key) is .Some(prev) {
+                let fields = row.fields
+                flag = if std.bytes.eq(prior[prev.start..prev.end], current[fields.start..fields.end]) { 0 } else { 2 }
+            } else {
+                flag = 1
+            }
+        }
+        if now.is_empty() { 1 } else { 0 }
+    }
+}
