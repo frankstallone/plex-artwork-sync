@@ -93,6 +93,22 @@ class ArtworkAudit(unittest.TestCase):
             run("artwork-audit", "--output", str(folder), status=1)
             self.assertFalse(requests)
 
+    def test_large_embedded_metadata_before_jpeg_dimensions(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (333, 500)).save(buf, "JPEG")
+        raw = buf.getvalue()
+        app = bytes.fromhex("ffe2ffff") + bytes(65533)
+        paths = {
+            "/library/sections": page(DIR, "Directory"),
+            "/library/sections/1/all": page([dict(type="movie", title="Large", ratingKey="1",
+                                                  thumb="/library/metadata/1/thumb")]),
+            "/library/metadata/1/thumb": raw[:2] + app * 11 + raw[2:],
+        }
+        with service(paths) as (state, run, requests):
+            output = run("artwork-audit", "--section", "Movies")[0]
+            self.assertIn("333x500", output)
+            self.assertFalse(state.exists())
+
     def test_custom_cutoffs_unavailable_get_and_preview_limit(self):
         paths = {
             "/library/sections": page(DIR, "Directory"),

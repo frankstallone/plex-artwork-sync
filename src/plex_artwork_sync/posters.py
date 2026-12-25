@@ -98,23 +98,33 @@ class Source:
             raise ValueError("Unsupported or missing selected poster path")
         return self.get(path, image=True)
 
+    @staticmethod
+    def dimensions(response):
+        from PIL import ImageFile
+
+        # Large embedded profiles can precede JPEG dimensions. Grow the
+        # probe geometrically to bound repeated parsing and normal traffic.
+        parser = ImageFile.Parser()
+        read = 0
+        for limit in (4096, 16384, 65536, 262144, 1048576, 4194304, 8388608):
+            chunk = response.read(limit - read)
+            if not chunk:
+                break
+            read += len(chunk)
+            parser.feed(chunk)
+            if parser.image is not None:
+                return parser.image.size
+        return 0, 0
+
     def measure(self, pair):
-        from PIL import ImageFile, Image
+        from PIL import Image
 
         position, movie = pair
         width = height = 0
         try:
-            parser = ImageFile.Parser()
             with self.poster(movie) as response:
-                for _ in range(128):
-                    chunk = response.read(4096)
-                    if not chunk:
-                        break
-                    parser.feed(chunk)
-                    if parser.image is not None:
-                        width, height = parser.image.size
-                        break
-        except (OSError, ValueError, http.client.HTTPException, Image.DecompressionBombError):
+                width, height = self.dimensions(response)
+        except (OSError, ValueError, SyntaxError, http.client.HTTPException, Image.DecompressionBombError):
             pass
         return dict(position=position, title=movie["title"], year=movie["year"],
                     width=width, height=height)

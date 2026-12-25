@@ -20,7 +20,7 @@ failing that item. To permit replacement, remove the key and preview again.
 ## Reading an audit
 
 The full audit uses up to four workers and spaces Plex requests at least 40 ms
-apart. It examines up to 512 KiB of each selected image header. The response
+apart. Header reads start at 4 KiB and grow up to 8 MiB per source. The response
 can be a Plex CDN rendition. The audit never requests a resized image. A header
 can be readable even when the rest of the image is damaged.
 

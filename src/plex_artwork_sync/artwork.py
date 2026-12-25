@@ -36,19 +36,12 @@ class Reader:
         return self.source.metadata(path)
 
     def measure(self, path):
-        from PIL import Image, ImageFile
+        from PIL import Image
 
         self.pace()
         try:
             with self.source.get(path, image=True) as response:
-                parser = ImageFile.Parser()
-                for _ in range(128):
-                    chunk = response.read(4096)
-                    if not chunk:
-                        break
-                    parser.feed(chunk)
-                    if parser.image:
-                        return parser.image.size
+                return self.source.dimensions(response)
         except (OSError, ValueError, SyntaxError, http.client.HTTPException, Image.DecompressionBombError):
             pass
         return 0, 0
