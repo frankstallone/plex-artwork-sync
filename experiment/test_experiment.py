@@ -127,7 +127,7 @@ class ServiceTests(unittest.TestCase):
 class CliTests(unittest.TestCase):
     def test_missing_baseline_preview_does_not_seed_state(self):
         with fixture(8, 0, seed=False) as (invoke, requests, state):
-            for engine in ("python", "blood"):
+            for engine in ("python", "blood", "combined"):
                 diff, *_ = invoke("diff", engine=engine)
                 self.assertEqual(diff.returncode, 2)
                 self.assertIn("No baseline yet", diff.stdout)
@@ -153,7 +153,7 @@ class CliTests(unittest.TestCase):
             ]
             for args, code, message, count in cases:
                 outputs = []
-                for engine in ("python", "blood"):
+                for engine in ("python", "blood", "combined"):
                     result, *_ = invoke(*args, engine=engine)
                     self.assertEqual(result.returncode, code, result)
                     self.assertIn(message, result.stdout + result.stderr)
@@ -162,10 +162,11 @@ class CliTests(unittest.TestCase):
                         self.assertEqual(requests[-1], "/movies/100001")
                     outputs.append((result.stdout, result.stderr, tuple(requests)))
                     self.assertEqual(original, list(db.execute("SELECT * FROM inventory ORDER BY rating_key")))
-                self.assertEqual(*outputs)
-            self.assertEqual(list(db.execute("SELECT dry_run FROM runs")), [(1,)] * 6)
+                for output in outputs[1:]:
+                    self.assertEqual(output, outputs[0])
+            self.assertEqual(list(db.execute("SELECT dry_run FROM runs")), [(1,)] * 9)
             self.assertEqual(list(db.execute("SELECT outcome, COUNT(*) FROM run_items GROUP BY outcome")),
-                             [("planned", 10)])
+                             [("planned", 15)])
 
 
 if __name__ == "__main__":

@@ -107,7 +107,7 @@ def fixture(size, changes, *, seed=True, delay_ms=0):
             ledger.close()
 
         def invoke(*args, engine="python", profile=False):
-            if engine not in {"python", "blood"} or not args or not (
+            if engine not in {"python", "blood", "combined"} or not args or not (
                 args in [("--help",), ("diff",)] or (args[0] == "sync" and "--dry-run" in args)
             ):
                 raise ValueError("Fixture only permits help, diff and dry-run")

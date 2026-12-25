@@ -1,5 +1,7 @@
 # Blood inventory diff experiment
 
+**Follow-up** — [Combining raw Plex metadata parsing and the diff](COMBINED.md) cut the large-library dry run from 258 ms to 113 ms. The original diff-only comparison follows below.
+
 **Keep Python.** Blood classified 50,000 prepacked rows with 500 changes in 1.79 ms, 10.2× faster than the equivalent Python flag loop. Packing both inventories in Python took 32.95 ms by itself. The full dry run with 20 changes slowed by 14.67 ms (5.7%) at 50,000 rows and peak memory grew by 5.39 MiB. Every paired CLI scenario had a higher median with the native bridge. I would revisit this split only if input can arrive in a native representation without encoding Python objects twice per comparison.
 
 ## Results on the Mac mini

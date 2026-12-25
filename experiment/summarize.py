@@ -20,7 +20,8 @@ def summarize(path):
         times, peaks = zip(*values)
         median = statistics.median(times)
         p95 = sorted(times)[math.ceil(0.95 * len(values)) - 1]
-        rate = f"{int(key[1]) * 1000 / median:,.0f}" if int(key[1]) else "–"
+        rows = int(key[2] if key[0] == "decode" and key[4] == "combined" else key[1])
+        rate = f"{rows * 1000 / median:,.0f}" if rows else "–"
         rss = f"{statistics.median(peaks) / 2**20:.2f}" if max(peaks) else "–"
         print("|", " | ".join(key), f"| {len(values)} | {median:.6f} | {p95:.6f} | {rate} | {rss} |")
     print()

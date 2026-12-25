@@ -27,7 +27,11 @@ def cli_samples(writer, engines, count, profile, output):
                 (Path(output).parent / f"profile-{size}.txt").write_text(state.with_name("profile").read_text())
             for i in range(count + 1):
                 outputs = []
-                for engine in engines[::(-1 if i % 2 else 1)]:
+                order = engines[::(-1 if i % 2 else 1)]
+                if len(engines) > 2:
+                    offset = i % len(engines)
+                    order = order[offset:] + order[:offset]
+                for engine in order:
                     result, ms, rss = invoke(*args, engine=engine)
                     assert result.returncode == 0, result
                     outputs.append((result.stdout, result.stderr, tuple(requests)))
@@ -38,7 +42,7 @@ def cli_samples(writer, engines, count, profile, output):
                         assert result.stdout.startswith("No Plex movie"), result
                     if i:
                         writer.writerow([args[0], size, changes, delay, engine, i, ms, rss])
-                assert outputs[0] == outputs[-1]
+                assert all(o == outputs[0] for o in outputs)
             print("CLI", size, changes, delay, flush=True)
 
 

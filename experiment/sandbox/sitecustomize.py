@@ -19,11 +19,18 @@ try:
 
     if Path(mediux.__file__).resolve().parents[1] != Path(os.environ["FIXTURE_SRC"]):
         raise RuntimeError("Wrong checkout")
-    if os.environ["PLEX_ARTWORK_EXPERIMENT"] == "blood":
+    engine = os.environ["PLEX_ARTWORK_EXPERIMENT"]
+    if engine in {"blood", "combined"}:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from plex_artwork_sync import state
-        from native import BloodLedger
-        state.Ledger = BloodLedger
+        if engine == "combined":
+            from plex_artwork_sync import plex
+            from combined import RawPlex, StrictLedger
+            plex.PlexClient = RawPlex
+            state.Ledger = StrictLedger
+        else:
+            from native import BloodLedger
+            state.Ledger = BloodLedger
 
     mediux.MediuxClient.WEB_URL = f"http://127.0.0.1:{port}"
 
