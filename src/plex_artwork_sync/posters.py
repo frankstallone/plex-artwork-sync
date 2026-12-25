@@ -70,6 +70,9 @@ class Source:
             target = urllib.parse.urlsplit(location)
             if (not image or error.code not in {301, 302, 303, 307, 308}
                     or target.scheme != "https" or target.netloc != "images.plex.tv"
+                    or "/transcode" in urllib.parse.unquote(target.path).lower()
+                    or any(k.lower() in {"width", "height", "w", "h", "x-plex-token"}
+                           for k, _ in urllib.parse.parse_qsl(target.query, keep_blank_values=True))
                     or self.token in urllib.parse.unquote(location)):
                 raise ValueError("Plex request failed or unsafe redirect") from None
             # A fresh request strips Plex headers, and no second redirect is allowed.
@@ -145,6 +148,10 @@ def run(args, settings):
 
 def _run(args, settings):
     source = Source(settings)
+    if args.command == "artwork-audit":
+        from .artwork import audit
+
+        return audit(source, settings.protected_poster_keys, args)
     section, = native("section", source.metadata("/library/sections"), section=args.section)
     key = section["key"]
     body = source.metadata(f"/library/sections/{key}/all")
