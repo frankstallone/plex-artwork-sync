@@ -3,6 +3,10 @@ url = "http://127.0.0.1:32400"
 # Prefer PLEX_TOKEN or macOS token discovery. Avoid committing a token.
 # token = ""
 
+# Preserve selected Plex posters, even with --force. Use quoted rating keys.
+# Example: protected_poster_keys = ["12345", "67890"]
+protected_poster_keys = []
+
 [mediux]
 creators = [
   "Pejamas",

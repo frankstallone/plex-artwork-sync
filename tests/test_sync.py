@@ -61,6 +61,22 @@ class SyncContractTests(unittest.TestCase):
         self.assertEqual(run["dry_run"], 1)
         self.assertEqual(run["item_count"], 1)
 
+    def test_protected_only_matches_stay_visible_without_download_or_snapshot_advance(self):
+        self.ledger.baseline([item()])
+        changed = item(updated_at=101)
+        plex = FakePlex([changed])
+        artwork = FakeArtwork({123: [ArtworkSet("A", {"poster": "first"}),
+                                    ArtworkSet("B", {"album": "second", "other": "third"})]})
+        artwork.download = self.fail
+        sync = SyncService(plex, artwork, self.ledger, protected_poster_keys=frozenset({"10"}))
+        for kwargs in ({"dry_run": True}, {}, {"force": True, "title": changed.title}):
+            report = sync.run(**kwargs)
+            self.assertEqual(report.protected, ("Example Movie (2026) [key 10]",))
+            self.assertFalse(report.failed or report.planned or report.updated or plex.uploads)
+            self.assertEqual(report.details, ("poster=protected",))
+            self.assertEqual(len(self.ledger.diff([changed]).items), 1)
+            self.assertEqual(self.ledger.recent_runs()[0]["protected_count"], 1)
+
     def test_sync_uses_ranked_art_and_only_uploads_selected_items(self) -> None:
         existing = item()
         other = MediaItem("20", "movie", "Untouched", 2025, 999, 80, 100)

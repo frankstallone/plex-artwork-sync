@@ -23,8 +23,10 @@ class SyncService:
     def __init__(
         self, plex: PlexPort, artwork: ArtworkPort, ledger: Ledger, *,
         scan: Callable[[bool], InventoryScan] | None = None,
+        protected_poster_keys: frozenset[str] = frozenset(),
     ) -> None:
         self.scan = scan
+        self.protected_poster_keys = protected_poster_keys
         self.plex = plex
         self.artwork = artwork
         self.ledger = ledger
@@ -57,6 +59,7 @@ class SyncService:
                 matches = [item for item in matches if item.rating_key in changed_keys]
             candidates = matches
 
+        protected: list[str] = []
         planned: list[str] = []
         updated: list[str] = []
         unmatched: list[str] = []
@@ -67,6 +70,20 @@ class SyncService:
         for item in candidates:
             try:
                 selected = self._select_assets(self.artwork.ranked_sets(item))
+                if item.rating_key in self.protected_poster_keys and selected:
+                    # Only explicitly independent targets may pass. Album and
+                    # unknown kinds currently default to Plex's poster endpoint.
+                    allowed = {
+                        kind: asset for kind, asset in selected.items()
+                        if kind in {"backdrop", "logo"} or kind.startswith("season:")
+                    }
+                    if len(allowed) != len(selected):
+                        protected.append(f"{item.display_name} [key {item.rating_key}]")
+                        details[item.rating_key] = "poster=protected"
+                        if not allowed:
+                            outcomes[item.rating_key] = "protected"
+                            continue
+                        selected = allowed
                 if not selected:
                     unmatched.append(item.display_name)
                     outcomes[item.rating_key] = "unmatched"
@@ -79,9 +96,10 @@ class SyncService:
                     self.plex.upload(item, kind, self.artwork.download(asset_id))
                 updated.append(item.display_name)
                 outcomes[item.rating_key] = "updated"
-                details[item.rating_key] = ", ".join(
-                    f"{kind}={creator}" for kind, (creator, _) in selected.items()
-                )
+                attribution = [f"{kind}={creator}" for kind, (creator, _) in selected.items()]
+                if item.rating_key in details:
+                    attribution.insert(0, details[item.rating_key])
+                details[item.rating_key] = ", ".join(attribution)
             except Exception as error:  # The boundary must leave failures retryable.
                 failed.append(f"{item.display_name}: {error}")
                 outcomes[item.rating_key] = "failed"
@@ -100,6 +118,7 @@ class SyncService:
             unchanged=tuple(unmatched),
             failed=tuple(failed),
             details=tuple(details.values()),
+            protected=tuple(protected),
         )
 
     @staticmethod

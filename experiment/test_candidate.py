@@ -66,6 +66,47 @@ class CandidateTests(unittest.TestCase):
             self.assertIn("1 matched", run("sync", "--dry-run", "--title", title, "--force")[0])
             self.assertEqual([p for _, p, _ in requests if p.startswith("/movies")], ["/movies/100001"])
 
+    def test_bad_protection_or_missing_explicit_config_stops_before_state_or_network(self):
+        with service({}) as (state, run, requests):
+            cfg = state.parent / "fixture.toml"
+            base = cfg.read_text()
+            for value in ('[1]', '"1"', '[""]', '["1", "x"]', '["１２"]'):
+                cfg.write_text(base + "protected_poster_keys = " + value)
+                self.assertIn("protected_poster_keys", run("sync", status=1)[0])
+                self.assertFalse(state.exists() or requests)
+            cfg.unlink()
+            self.assertIn("fixture.toml", run("runs", status=1)[0])
+            self.assertFalse(state.exists() or requests)
+
+    def test_protected_poster_survives_timestamp_changes_and_force(self):
+        old, _ = inventory(3, 0)
+        paths = routes(old)
+        for engine in ("python", "blood"):
+            paths.update(routes(old))
+            with self.subTest(engine=engine), service(paths) as (state, run, requests):
+                cfg = state.parent / "fixture.toml"
+                cfg.write_text(cfg.read_text() + 'protected_poster_keys = ["1"]\n')
+                run("baseline", engine=engine)
+                paths.update(routes([old[0], replace(old[1], updated_at=77), replace(old[2], updated_at=78)]))
+                paths["/assets"] = b"fake"
+                for key in ("1", "2"):
+                    for kind in ("posters", "arts"):
+                        paths[f"/library/metadata/{key}/{kind}"] = b""
+                preview = run("sync", "--dry-run", engine=engine)[0]
+                self.assertTrue(all(method == "GET" for method, _, _ in requests))
+                self.assertIn("protected poster", preview)
+                report = run("sync", engine=engine)[0]
+                self.assertIn("protected poster", report)
+                self.assertEqual([p for m, p, _ in requests if m == "POST"], [
+                    "/library/metadata/1/arts", "/library/metadata/2/posters", "/library/metadata/2/arts"])
+                self.assertIn("No Plex movie", run("diff", engine=engine)[0])
+                run("sync", "--title", old[1].title, "--force", engine=engine)
+                self.assertEqual([p for m, p, _ in requests if m == "POST"], ["/library/metadata/1/arts"])
+                self.assertEqual([p for _, p, _ in requests if p.startswith("/assets/")], ["/assets/background"])
+                cfg.write_text(cfg.read_text().replace('["1"]', '[]'))
+                run("sync", "--title", old[1].title, "--force", engine=engine)
+                self.assertIn("/library/metadata/1/posters", [p for m, p, _ in requests if m == "POST"])
+
     def test_transport_rejection_no_sync_effects(self):
         paths = routes(inventory(4, 0)[0])
         with service(paths) as (state, run, requests):

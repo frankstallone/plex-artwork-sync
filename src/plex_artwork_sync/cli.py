@@ -44,10 +44,12 @@ def build_parser() -> argparse.ArgumentParser:
     draft.add_argument("--section", default="Movies")
     draft.add_argument("--title", required=True)
     draft.add_argument("--year", type=int)
-    draft.add_argument("--mode", choices=("reimagine", "restore", "upscale"), default="reimagine")
-    draft.add_argument("--model", default="", help="Live Higgsfield image job type")
+    draft.add_argument("--mode", choices=("reimagine", "restore"), default="reimagine")
+    draft.add_argument("--model", choices=("seedream_v5_pro", "nano_banana_3"),
+                       default="seedream_v5_pro", help="Default: Seedream 5.0 Pro")
     draft.add_argument("--resolution", default="2k")
-    draft.add_argument("--thinking-level", default="")
+    draft.add_argument("--thinking-level", choices=("high",),
+                       help="Nano Banana 3 always uses high thinking")
     draft.add_argument("--brief", default="")
     draft.add_argument("--execute", action="store_true", help="Allow a paid job and any reference upload")
     draft.add_argument("--max-credits", help="Credit cap, decimal with up to six places")
@@ -61,6 +63,8 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "force", False) and not getattr(args, "title", None):
         parser.error("--force requires --title")
     if args.command == "poster-draft":
+        if args.thinking_level and args.model != "nano_banana_3":
+            parser.error("--thinking-level applies only to Nano Banana 3")
         if args.execute and (args.output is None or not args.max_credits):
             parser.error("--execute requires --output and --max-credits")
         if args.year is not None and args.year <= 0:
@@ -85,7 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         _configure_logging(settings.log_path)
         ledger = Ledger(settings.state_path)
         try:
-            plex = client(settings.plex_url, settings.plex_token)
+            plex = client(settings.plex_url, settings.plex_token,
+                          protected_poster_keys=settings.protected_poster_keys)
             scan = partial(plex.scan, ledger) if args.engine == "blood" else None
             if args.command == "baseline":
                 inventory = plex.inventory()
@@ -97,7 +102,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "runs":
                 return _show_runs(ledger)
             artwork = MediuxClient(settings.creators)
-            report = SyncService(plex, artwork, ledger, scan=scan).run(
+            report = SyncService(
+                plex, artwork, ledger, scan=scan, protected_poster_keys=settings.protected_poster_keys
+            ).run(
                 dry_run=args.dry_run,
                 title=args.title,
                 force=args.force,
@@ -133,6 +140,7 @@ def _show_runs(ledger: Ledger) -> int:
             f"#{row['id']} {row['finished_at']} items={row['item_count']} "
             f"updated={row['updated_count'] or 0} unmatched={row['unmatched_count'] or 0} "
             f"failed={row['failed_count'] or 0}"
+            + (f" protected={row['protected_count']}" if row["protected_count"] else "")
         )
     return 0
 
@@ -150,6 +158,8 @@ def _show_report(report, dry_run: bool) -> int:
         _emit(f"Updated: {len(report.updated)}; unmatched: {len(report.unchanged)}; failed: {len(report.failed)}")
         for title in report.updated:
             _emit(f"  updated {title}")
+    for title in report.protected:
+        _emit(f"  protected poster {title}")
     for title in report.unchanged:
         _emit(f"  unmatched {title}")
     for error in report.failed:

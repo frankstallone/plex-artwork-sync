@@ -164,11 +164,11 @@ def _run(args, settings):
 
     movie, = native("select", body, title=args.title, year=args.year or 0)
     extension, image = "", b""
-    if args.execute and args.mode in {"restore", "upscale"}:
+    if args.execute and args.mode == "restore":
         extension, image = source.reference(movie)
     result = native("draft", image, key=movie["key"], title=movie["title"], year=movie["year"],
                     mode=args.mode, model=args.model, resolution=args.resolution,
-                    thinking=args.thinking_level, brief=args.brief, execute=args.execute,
+                    thinking=args.thinking_level or "", brief=args.brief, execute=args.execute,
                     cap=args.max_credits or "", output=str(args.output.absolute()) if args.output else "",
                     extension=extension)
     if args.execute:

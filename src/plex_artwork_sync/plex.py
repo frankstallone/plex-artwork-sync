@@ -28,10 +28,12 @@ class PlexClient:
         *,
         requester: Requester | None = None,
         timeout: float = 30,
+        protected_poster_keys: frozenset[str] = frozenset(),
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self.protected_poster_keys = protected_poster_keys
         self._requester = requester or self._request
 
     def inventory_pages(self) -> Iterator[bytes]:
@@ -72,6 +74,10 @@ class PlexClient:
         elif kind.startswith("season:"):
             season_number = int(kind.partition(":")[2])
             object_id = self._season_id(item.rating_key, season_number)
+        # Check the final target as well as the earlier selection policy. Season
+        # lookups and unrecognized asset kinds can also reach the poster endpoint.
+        if endpoint == "posters" and object_id in self.protected_poster_keys:
+            raise PlexError(f"Refusing to replace protected poster for Plex item {object_id}")
         content_type = _image_type(content)
         self._requester(
             "POST",

@@ -53,3 +53,4 @@ class SyncReport:
     unchanged: tuple[str, ...] = ()
     failed: tuple[str, ...] = ()
     details: tuple[str, ...] = field(default_factory=tuple)
+    protected: tuple[str, ...] = ()

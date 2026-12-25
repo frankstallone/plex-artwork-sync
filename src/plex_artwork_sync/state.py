@@ -126,7 +126,8 @@ class Ledger:
                           COUNT(i.rating_key) AS item_count,
                           SUM(i.outcome = 'updated') AS updated_count,
                           SUM(i.outcome = 'unmatched') AS unmatched_count,
-                          SUM(i.outcome = 'failed') AS failed_count
+                          SUM(i.outcome = 'failed') AS failed_count,
+                          SUM(i.outcome = 'protected') AS protected_count
                    FROM runs r
                    LEFT JOIN run_items i ON i.run_id = r.id
                    GROUP BY r.id

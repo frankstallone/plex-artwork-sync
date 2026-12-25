@@ -1,10 +1,28 @@
 import json
 import unittest
 
-from plex_artwork_sync.plex import PlexClient
+from plex_artwork_sync.models import MediaItem
+from plex_artwork_sync.plex import PlexClient, PlexError
 
 
 class PlexBoundaryTests(unittest.TestCase):
+    def test_refuses_protected_poster_endpoints_including_resolved_seasons(self):
+        calls = []
+
+        def request(method, path, body, content_type):
+            calls.append((method, path))
+            return b'{"MediaContainer":{"Metadata":[{"index":1,"ratingKey":"40"}]}}'
+
+        client = PlexClient("http://plex", "token", requester=request,
+                            protected_poster_keys=frozenset({"10", "40"}))
+        show = MediaItem("10", "show", "Example", 2026, 123, 90, 101)
+        for kind in ("poster", "album", "other", "season:1"):
+            with self.subTest(kind=kind), self.assertRaisesRegex(PlexError, "protected poster"):
+                client.upload(show, kind, b"fake")
+        client.upload(show, "logo", b"fake")
+        self.assertEqual(calls, [("GET", "/library/metadata/10/children"),
+                                 ("POST", "/library/metadata/10/clearLogos")])
+
     def test_inventory_combines_movie_and_show_libraries_and_requires_tmdb_ids(self) -> None:
         responses = {
             "/library/sections": {

@@ -21,11 +21,11 @@ if a[:2] == ["model", "get"]:
         dict(name="image_references",type="array"),
         dict(name="resolution", type="string", enum=["2k", "4k"]),
     ]
-    if a[2] != "bytedance_image_upscale":
-        fields += [dict(name="prompt", type="string", required=True),
-                   dict(name="aspect_ratio", type="string", enum=["2:3"]),
-                   dict(name="thinking_level", type="string", enum=["high"])]
-    if a[2] == "future_video":
+    fields += [dict(name="prompt", type="string", required=True),
+               dict(name="aspect_ratio", type="string", enum=["2:3"])]
+    if a[2] == "nano_banana_3":
+        fields.append(dict(name="thinking_level",type="string",enum=["high","medium"]))
+    if (home / "bad-schema").exists():
         fields.append(dict(name="video",type="string",required=True))
     print(json.dumps(dict(job_type=a[2],type="image",params=fields)))
 elif a[:2] == ["generate", "cost"]:
@@ -96,10 +96,15 @@ class PosterCommands(unittest.TestCase):
         self.run_cli(*self.select, "--model", "--help-me", status=2)
         self.run_cli(*self.select, "--execute", status=2)
         self.assertFalse((self.home / "calls").exists())
-        self.run_cli(*self.select, "--model", "future_video", status=1)
+        (self.home / "bad-schema").touch()
+        self.run_cli(*self.select, "--model", "nano_banana_3", status=1)
+        (self.home / "bad-schema").unlink()
         self.run_cli(*self.select, "--resolution", "9k", status=1)
-        plan = self.run_cli(*self.select, "--mode", "restore", "--model", "future_image")[0]
+        plan = self.run_cli(*self.select, "--mode", "restore")[0]
         self.assertIn("Plan only", plan)
+        self.assertIn('"model": "seedream_v5_pro"', plan)
+        self.assertIn('"thinking_level": ""', plan)
+        self.assertIn("Omit any unreadable credit text", plan)
         self.assertIn('"reference": true', plan)
         self.assertEqual(len(self.requests), 2)
         self.assertTrue(all(a[:2] == ["model", "get"] for a in self.calls()))
@@ -123,12 +128,27 @@ class PosterCommands(unittest.TestCase):
         self.assertEqual(receipt["result"], "https://example.invalid/poster.png")
         self.assertEqual(receipt["plan"]["rating_key"], "0")
 
-    def test_upscale_exact_source_and_no_crop(self):
-        self.run_cli(*self.select, "--mode", "upscale", *self.execute)
-        submit = self.calls()[-1]
-        self.assertEqual(submit[2], "bytedance_image_upscale")
-        self.assertNotIn("--aspect_ratio", submit)
-        self.assertNotIn("--prompt", submit)
+    def test_disallowed_jobs_never_reach_plex_or_provider(self):
+        for args in (["--mode", "upscale"], ["--model", "bytedance_image_upscale"],
+                     ["--model", "future_image"], ["--thinking-level", "high"],
+                     ["--model", "nano_banana_3", "--thinking-level", "medium"],
+                     ["--model", "nano_banana_3", "--thinking-level", "minimal"]):
+            self.run_cli(*self.select, *args, *self.execute, status=2)
+            self.assertFalse(self.requests)
+        self.assertFalse((self.home / "calls").exists())
+        self.assertFalse(self.output.exists())
+
+    def test_restore_uses_exact_source_and_automatic_high_thinking(self):
+        self.run_cli(*self.select, "--mode", "restore", "--model", "nano_banana_3", *self.execute)
+        _, quote, submit = self.calls()
+        self.assertEqual(quote[2:-1], submit[2:-3])
+        self.assertEqual(submit[2], "nano_banana_3")
+        self.assertEqual(submit[submit.index("--aspect_ratio")+1], "2:3")
+        self.assertEqual(submit[submit.index("--thinking_level")+1], "high")
+        prompt = submit[submit.index("--prompt")+1]
+        self.assertIn("exact title “Movie”", prompt)
+        self.assertIn("legible", prompt)
+        self.assertIn("Never invent credits", prompt)
         original = Path(submit[submit.index("--image-references")+1])
         self.assertEqual(original.read_bytes(), image(97))
         self.assertEqual(original.parent, self.output)

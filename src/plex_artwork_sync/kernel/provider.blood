@@ -65,36 +65,43 @@ priv fn supported(schema: str, plan: Plan) fails { std.json.Bad, Refused } {
     }
 }
 
+// Keep the product allowlist independent of mode-specific creative instructions.
+// Provider schema validation still runs after this local policy gate.
+priv fn required_thinking(model: str, requested: str) -> str fails { Refused } {
+    if model == "nano_banana_3" {
+        if !requested.is_empty() && requested != "high" {
+            fail Refused { message: "Nano Banana 3 requires high thinking" }
+        }
+        return "high"
+    }
+    if model == "seedream_v5_pro" {
+        if !requested.is_empty() { fail Refused { message: "Seedream does not use thinking levels" } }
+        return ""
+    }
+    fail Refused { message: "Unsupported poster model" }
+}
+
 priv fn plan_for(opt: Options) -> Plan fails { Refused } {
-    let upscale = opt.mode == "upscale"
-    if !upscale && opt.mode != "restore" && opt.mode != "reimagine" {
+    if opt.mode != "restore" && opt.mode != "reimagine" {
         fail Refused { message: "Unknown poster mode" }
     }
-    let model = opt.model.clone()
-    if model.is_empty() {
-        model = if upscale { "bytedance_image_upscale" } else { "seedream_v5_pro" }
+    let model = if opt.model.is_empty() { "seedream_v5_pro" } else { opt.model.clone() }
+    let thinking = required_thinking(model, opt.thinking)?
+    if !digits(opt.key) || opt.title.is_empty() || !valid_id(opt.resolution) {
+        fail Refused { message: "Invalid movie or resolution" }
     }
-    if !digits(opt.key) || opt.title.is_empty() || !valid_id(model) || !valid_id(opt.resolution) {
-        fail Refused { message: "Invalid movie, model ID or resolution" }
+    let era = if opt.year > 0 { " (${opt.year})" } else { "" }
+    let prompt = if opt.mode == "reimagine" {
+        "Design an original vertical theatrical poster for ${opt.title}$era. Reflect the film's genre, release era and artistic intent. No DVD packaging or unrelated branding."
+    } else {
+        "Faithfully restore the supplied original poster for ${opt.title}$era. Preserve the composition, typography, characters, colors and period texture. Avoid redesign."
     }
-    if !opt.thinking.is_empty() && !valid_id(opt.thinking) {
-        fail Refused { message: "Invalid thinking level" }
-    }
-    if upscale && (!opt.brief.is_empty() || !opt.thinking.is_empty()) {
-        fail Refused { message: "Upscale accepts only an original image and resolution" }
-    }
-    let prompt = ""
-    if opt.mode == "reimagine" {
-        let era = if opt.year > 0 { " (${opt.year})" } else { "" }
-        prompt = "Design an original vertical theatrical poster for ${opt.title}$era. Reflect the film's genre, release era and artistic intent. Use legible title lettering, no DVD packaging or unrelated branding. ${opt.brief}".trim()
-    } else if opt.mode == "restore" {
-        prompt = "Faithfully restore this original poster for ${opt.title}. Preserve its composition, typography, characters, colors and period texture. Avoid invented text and redesign. ${opt.brief}".trim()
-    }
+    if !opt.brief.is_empty() { prompt.push(" ${opt.brief}") }
+    prompt.push(" Render the exact title “${opt.title}” with deliberate, legible lettering. Never invent credits, names or billing text. Omit any unreadable credit text instead of guessing.")
     Plan {
         title: opt.title.clone(), year: opt.year, rating_key: opt.key.clone(), mode: opt.mode.clone(),
         model: move model, resolution: opt.resolution.clone(), prompt: move prompt,
-        aspect_ratio: if upscale { "" } else { "2:3" },
-        thinking_level: opt.thinking.clone(), reference: opt.mode != "reimagine"
+        aspect_ratio: "2:3", thinking_level: move thinking, reference: opt.mode == "restore"
     }
 }
 
@@ -224,13 +231,21 @@ test "the quote is a single unambiguous numeric price" {
     assert repeated.is_none() && invalid.is_none() && trailing.is_none()
 }
 
-test "upscale preserves aspect and needs one reference" {
-    let options = std.json.decode<Options>(r#"{"action":"draft","mode":"upscale","title":"A","key":"42"}"#)?
-    let plan = plan_for(options)?
-    let args = job_args(plan, "/tmp/example file.png", false)
-    assert plan.reference && plan.model == "bytedance_image_upscale"
-    assert !args.contains("--aspect_ratio") && !args.contains("--prompt")
-    assert args.contains("--image-references") && args.contains("/tmp/example file.png")
+test "only approved engines and modes; Nano always uses high thinking" {
+    let opt = std.json.decode<Options>(r#"{"action":"draft","title":"A","key":"42","model":"nano_banana_3"}"#)?
+    assert plan_for(opt)?.thinking_level == "high"
+    opt.thinking = "medium"
+    assert (try plan_for(opt)).is_err()
+    opt.thinking = ""
+    opt.model = "another_image"
+    assert (try plan_for(opt)).is_err()
+    opt.model = "seedream_v5_pro"
+    opt.mode = "upscale"
+    assert (try plan_for(opt)).is_err()
+    opt.mode = "restore"
+    let plan = plan_for(opt)?
+    assert plan.reference && plan.aspect_ratio == "2:3"
+    assert plan.prompt.contains("credit") && plan.prompt.contains("legible")
 }
 
 
