@@ -1,0 +1,30 @@
+namespace inventory
+
+priv fn add(mut rows: std.bytes.Bytes, key: str, fields: str) {
+    rows.push_u32_le(key.len().to_u32())
+    rows.push_u32_le(fields.len().to_u32())
+    rows.push_str(fields)
+    rows.push_str(key)
+}
+
+test "ordered flags preserve duplicate keys, absence and exact bytes" {
+    let old = std.bytes.Bytes.new()
+    add(mut old, "01", "東京")
+    add(mut old, "gone", "a")
+    let now = std.bytes.Bytes.new()
+    add(mut now, "1", "東京")
+    add(mut now, "01", "東京")
+    add(mut now, "01", "東")
+    let flags: Vec<u8> = [9, 9, 9]
+    assert diff(old, now, mut flags.items.slice_mut(0, 3)) == 1
+    assert flags[0] == 1 && flags[1] == 0 && flags[2] == 2
+}
+
+test "reject malformed frames and wrong output lengths" {
+    let empty: Vec<u8> = []
+    let bad: Vec<u8> = [1, 0, 0, 0, 8, 0, 0, 0, 97]
+    let flags: Vec<u8> = [9]
+    assert diff(bad, empty, mut flags.items.slice_mut(0, 0)) == 0
+    assert diff(empty, bad, mut flags.items.slice_mut(0, 1)) == 0
+    assert diff(empty, empty, mut flags.items.slice_mut(0, 1)) == 0
+}

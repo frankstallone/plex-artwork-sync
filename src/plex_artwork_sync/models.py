@@ -39,6 +39,13 @@ class DiffResult:
 
 
 @dataclass(frozen=True, slots=True)
+class InventoryScan:
+    diff: DiffResult
+    # Only required for baseline creation and exact-title matching.
+    inventory: tuple[MediaItem, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class SyncReport:
     baselined: int = 0
     planned: tuple[str, ...] = ()
@@ -46,3 +53,4 @@ class SyncReport:
     unchanged: tuple[str, ...] = ()
     failed: tuple[str, ...] = ()
     details: tuple[str, ...] = field(default_factory=tuple)
+    protected: tuple[str, ...] = ()

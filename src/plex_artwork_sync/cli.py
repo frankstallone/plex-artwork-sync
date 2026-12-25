@@ -3,10 +3,13 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import sqlite3
+from functools import partial
 from pathlib import Path
 
 from .config import load_settings
 from .mediux import MediuxClient
+from .models import DiffResult
 from .plex import PlexClient
 from .state import Ledger
 from .sync import SyncService
@@ -21,6 +24,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--config", type=Path, help="Config TOML path")
     parser.add_argument("--state", type=Path, help="SQLite state path")
+    parser.add_argument(
+        "--engine", choices=("python", "blood"), default="python",
+        help="Inventory parser and diff engine (default: python, blood requires local build)",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("baseline", help="Snapshot Plex without changing artwork")
@@ -30,6 +37,23 @@ def build_parser() -> argparse.ArgumentParser:
     sync.add_argument("--dry-run", action="store_true", help="Plan without uploads or state changes")
     sync.add_argument("--title", help="Target one exact Plex title")
     sync.add_argument("--force", action="store_true", help="Process --title even when it is unchanged")
+    audit = commands.add_parser("poster-audit", help="Measure the selected movie posters with Blood")
+    audit.add_argument("--section", default="Movies")
+    audit.add_argument("--below", type=int, default=500)
+    draft = commands.add_parser("poster-draft", allow_abbrev=False, help="Preview a Blood poster plan or explicitly submit it")
+    draft.add_argument("--section", default="Movies")
+    draft.add_argument("--title", required=True)
+    draft.add_argument("--year", type=int)
+    draft.add_argument("--mode", choices=("reimagine", "restore"), default="reimagine")
+    draft.add_argument("--model", choices=("seedream_v5_pro", "nano_banana_3"),
+                       default="seedream_v5_pro", help="Default: Seedream 5.0 Pro")
+    draft.add_argument("--resolution", default="2k")
+    draft.add_argument("--thinking-level", choices=("high",),
+                       help="Nano Banana 3 always uses high thinking")
+    draft.add_argument("--brief", default="")
+    draft.add_argument("--execute", action="store_true", help="Allow a paid job and any reference upload")
+    draft.add_argument("--max-credits", help="Credit cap, decimal with up to six places")
+    draft.add_argument("--output", type=Path, help="Fresh local draft directory")
     return parser
 
 
@@ -38,23 +62,49 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if getattr(args, "force", False) and not getattr(args, "title", None):
         parser.error("--force requires --title")
+    if args.command == "poster-draft":
+        if args.thinking_level and args.model != "nano_banana_3":
+            parser.error("--thinking-level applies only to Nano Banana 3")
+        if args.execute and (args.output is None or not args.max_credits):
+            parser.error("--execute requires --output and --max-credits")
+        if args.year is not None and args.year <= 0:
+            parser.error("--year must be positive")
     try:
+        if args.command in {"poster-draft", "poster-audit"}:
+            from . import posters
+
+            try:
+                return posters.run(args, load_settings(args.config, args.state))
+            except ModuleNotFoundError as exc:
+                if exc.name != "PIL":
+                    raise
+                raise RuntimeError("Install the optional posters extra") from exc
+        client = PlexClient
+        if args.engine == "blood":
+            from .blood import BloodPlex, load_library
+
+            load_library()
+            client = BloodPlex
         settings = load_settings(args.config, args.state)
         _configure_logging(settings.log_path)
         ledger = Ledger(settings.state_path)
-        plex = PlexClient(settings.plex_url, settings.plex_token)
         try:
+            plex = client(settings.plex_url, settings.plex_token,
+                          protected_poster_keys=settings.protected_poster_keys)
+            scan = partial(plex.scan, ledger) if args.engine == "blood" else None
             if args.command == "baseline":
                 inventory = plex.inventory()
                 ledger.baseline(inventory)
                 _emit(f"Baseline saved: {len(inventory)} Plex movies and shows")
                 return 0
             if args.command == "diff":
-                return _show_diff(ledger, plex)
+                return _show_diff(scan(False).diff if scan else ledger.diff(plex.inventory()))
             if args.command == "runs":
                 return _show_runs(ledger)
             artwork = MediuxClient(settings.creators)
-            report = SyncService(plex, artwork, ledger).run(
+            report = SyncService(
+                plex, artwork, ledger, scan=scan, protected_poster_keys=settings.protected_poster_keys
+            ).run(
                 dry_run=args.dry_run,
                 title=args.title,
                 force=args.force,
@@ -62,13 +112,12 @@ def main(argv: list[str] | None = None) -> int:
             return _show_report(report, args.dry_run)
         finally:
             ledger.close()
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
         _emit(f"Error: {error}", error=True)
         return 1
 
 
-def _show_diff(ledger: Ledger, plex: PlexClient) -> int:
-    diff = ledger.diff(plex.inventory())
+def _show_diff(diff: DiffResult) -> int:
     if diff.needs_baseline:
         _emit("No baseline yet. Run: plex-artwork-sync baseline")
         return 2
@@ -91,6 +140,7 @@ def _show_runs(ledger: Ledger) -> int:
             f"#{row['id']} {row['finished_at']} items={row['item_count']} "
             f"updated={row['updated_count'] or 0} unmatched={row['unmatched_count'] or 0} "
             f"failed={row['failed_count'] or 0}"
+            + (f" protected={row['protected_count']}" if row["protected_count"] else "")
         )
     return 0
 
@@ -108,6 +158,8 @@ def _show_report(report, dry_run: bool) -> int:
         _emit(f"Updated: {len(report.updated)}; unmatched: {len(report.unchanged)}; failed: {len(report.failed)}")
         for title in report.updated:
             _emit(f"  updated {title}")
+    for title in report.protected:
+        _emit(f"  protected poster {title}")
     for title in report.unchanged:
         _emit(f"  unmatched {title}")
     for error in report.failed:
@@ -126,7 +178,8 @@ def _configure_logging(path: Path) -> None:
 
 def _emit(message: str, *, error: bool = False) -> None:
     print(message, file=sys.stderr if error else sys.stdout)
-    (LOGGER.error if error else LOGGER.info)(message)
+    if LOGGER.handlers:
+        (LOGGER.error if error else LOGGER.info)(message)
 
 
 if __name__ == "__main__":

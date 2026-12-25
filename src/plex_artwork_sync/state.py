@@ -126,7 +126,8 @@ class Ledger:
                           COUNT(i.rating_key) AS item_count,
                           SUM(i.outcome = 'updated') AS updated_count,
                           SUM(i.outcome = 'unmatched') AS unmatched_count,
-                          SUM(i.outcome = 'failed') AS failed_count
+                          SUM(i.outcome = 'failed') AS failed_count,
+                          SUM(i.outcome = 'protected') AS protected_count
                    FROM runs r
                    LEFT JOIN run_items i ON i.run_id = r.id
                    GROUP BY r.id
@@ -134,6 +135,27 @@ class Ledger:
                 (limit,),
             )
         )
+
+    def snapshot_json(self, max_bytes: int) -> bytes | None:
+        """Export the existing snapshot in native ABI column order, with no writes."""
+        if not self._has_baseline():
+            return None
+        limit = sqlite3.SQLITE_LIMIT_LENGTH
+        previous = self.db.getlimit(limit)
+        try:
+            self.db.setlimit(limit, min(max_bytes, previous))
+            return self.db.execute("""
+                SELECT CAST(json_group_array(json_array(
+                    rating_key, media_type, title, year, tmdb_id, added_at, updated_at
+                )) AS BLOB) FROM inventory
+            """).fetchone()[0]
+        except sqlite3.Error as exc:
+            raise RuntimeError(
+                "Unable to export inventory. Check schema, SQLite JSON support and "
+                "snapshot size or use --engine python"
+            ) from exc
+        finally:
+            self.db.setlimit(limit, previous)
 
     def _has_baseline(self) -> bool:
         return (

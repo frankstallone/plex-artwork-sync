@@ -1,0 +1,202 @@
+namespace inventory
+
+@derive(std.Eq)
+priv struct Fields {
+    kind: str
+    title: str
+    year: Option<i64>
+    tmdb: i64
+    added: i64
+    updated: i64
+}
+
+priv fn advance(mut p: std.json.Pull) fails { std.json.Bad, Malformed } {
+    if p.next_elem_kind()?.is_none() { fail Malformed { at: p.offset() } }
+}
+
+// SQLite emits compact, positional [key,type,title,year,tmdb,added,updated] arrays.
+priv fn load_rows(data: [u8], mut index: std.SecureMap<str, Fields>) fails { std.json.Bad, Malformed } {
+    let p = std.json.Pull.with_surrogates(data, .Reject)
+    p.enter_array()?
+    while p.next_elem_kind()?.is_some() {
+        if index.len() >= 200000 { fail Malformed { at: p.offset() } }
+        p.enter_array()?
+        advance(mut p)?
+        let key = p.read_str()?
+        advance(mut p)?
+        let kind = p.read_str()?
+        advance(mut p)?
+        let title = p.read_str()?
+        advance(mut p)?
+        let year: Option<i64> = .None
+        if p.peek_kind()? is .Null { p.read_null()? } else { year = .Some(p.read_i64()?) }
+        advance(mut p)?
+        let tmdb = p.read_i64()?
+        advance(mut p)?
+        let added = p.read_i64()?
+        advance(mut p)?
+        let updated = p.read_i64()?
+        if p.next_elem_kind()?.is_some() { fail Malformed { at: p.offset() } }
+        if index.contains(key) { fail Malformed { at: p.offset() } }
+        index.insert(move key, Fields { kind: move kind, title: move title, year, tmdb, added, updated })
+    }
+    if !p.at_end() { fail Malformed { at: p.offset() } }
+}
+
+priv fn read_guids(mut p: std.json.Pull) -> Option<i64> fails { std.json.Bad, Malformed, std.Overflow } {
+    let found: Option<i64> = .None
+    let scratch = std.bytes.Bytes.new()
+    p.enter_array()?
+    while p.next_elem_kind()?.is_some() {
+        if found.is_some() {
+            p.skip_value()?
+            continue
+        }
+        p.enter_object()?
+        let id = ""
+        while p.next_field_key_bytes(mut scratch)? is .Some(name) {
+            if std.bytes.eq(name, "id") { id = p.read_str()? } else { p.skip_value()? }
+        }
+        if id.starts_with("tmdb://") {
+            found = .Some(std.num.parse_i64(id[7..id.len()])?)
+        }
+    }
+    found
+}
+
+priv fn number(mut p: std.json.Pull) -> i64 fails { std.json.Bad, Malformed, std.Overflow } {
+    if p.peek_kind()? is .Str { return std.num.parse_i64(p.read_str()?)? }
+    p.read_i64()?
+}
+
+priv fn metadata(mut p: std.json.Pull, index: std.SecureMap<str, Fields>, mut out: std.json.Writer, full: bool, mut remaining: u64)
+    fails { std.json.Bad, Malformed, std.Overflow } {
+    let scratch = std.bytes.Bytes.new()
+    p.enter_array()?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_object()?
+        if remaining == 0 { fail Malformed { at: p.offset() } }
+        remaining -= 1
+        let key: Option<str> = .None
+        let kind: Option<str> = .None
+        let title: Option<str> = .None
+        let year: Option<i64> = .None
+        let tmdb: Option<i64> = .None
+        let added: i64 = 0
+        let updated: i64 = 0
+        while p.next_field_key_bytes(mut scratch)? is .Some(name) {
+            if std.bytes.eq(name, "ratingKey") {
+                if p.peek_kind()? is .Number {
+                    let value = p.read_i64()?
+                    key = .Some("$value")
+                } else {
+                    key = .Some(p.read_str()?)
+                }
+            } else if std.bytes.eq(name, "type") {
+                kind = .Some(p.read_str()?)
+            } else if std.bytes.eq(name, "title") {
+                title = .Some(p.read_str()?)
+            } else if std.bytes.eq(name, "year") {
+                year = .None
+                if p.peek_kind()? is .Null {
+                    p.read_null()?
+                } else {
+                    let quoted = p.peek_kind()? is .Str
+                    let n = number(mut p)?
+                    if quoted || n != 0 { year = .Some(n) }
+                }
+            } else if std.bytes.eq(name, "addedAt") {
+                added = number(mut p)?
+            } else if std.bytes.eq(name, "updatedAt") {
+                updated = number(mut p)?
+            } else if std.bytes.eq(name, "Guid") {
+                tmdb = read_guids(mut p)?
+            } else {
+                p.skip_value()?
+            }
+        }
+        let .Some(id) = tmdb else { continue }
+        let .Some(k) = key else { fail Malformed { at: p.offset() } }
+        let .Some(t) = title else { fail Malformed { at: p.offset() } }
+        let .Some(m) = kind else { fail Malformed { at: p.offset() } }
+        let fields = Fields { kind: move m, title: move t, year, tmdb: id, added, updated }
+        let flag: u64 = 1
+        if index.get_view(k) is .Some(previous) {
+            if previous == fields {
+                if !full { continue }
+                flag = 0
+            } else {
+                flag = 2
+            }
+        }
+        out.begin_array()
+        out.u64(flag)
+        out.str(k)
+        out.str(fields.kind)
+        out.str(fields.title)
+        out.value(year)
+        out.i64(id)
+        out.i64(added)
+        out.i64(updated)
+        out.end_array()
+    }
+}
+
+priv fn page(data: [u8], index: std.SecureMap<str, Fields>, mut out: std.json.Writer, full: bool, mut remaining: u64)
+    fails { std.json.Bad, Malformed, std.Overflow } {
+    let p = std.json.Pull.with_surrogates(data, .Reject)
+    let scratch = std.bytes.Bytes.new()
+    p.enter_object()?
+    let seen_container = false
+    while p.next_field_key_bytes(mut scratch)? is .Some(key) {
+        if !std.bytes.eq(key, "MediaContainer") {
+            p.skip_value()?
+            continue
+        }
+        if seen_container { fail Malformed { at: p.offset() } }
+        seen_container = true
+        p.enter_object()?
+        let seen_metadata = false
+        while p.next_field_key_bytes(mut scratch)? is .Some(field) {
+            if std.bytes.eq(field, "Metadata") {
+                if seen_metadata { fail Malformed { at: p.offset() } }
+                seen_metadata = true
+                metadata(mut p, index, mut out, full, mut remaining)?
+            } else {
+                p.skip_value()?
+            }
+        }
+    }
+    if !p.at_end() { fail Malformed { at: p.offset() } }
+}
+
+// Zero rejects the entire batch. Otherwise return the required JSON output size.
+// Each HTTP response has its own length, so malformed pages cannot join together.
+@export("plex_diff_v2")
+pub fn plex_diff(snapshot: [u8], pages: [u8], full: u8, mut result: [u8]) -> u64 {
+    provide { std.sys.Host } {
+        if snapshot.len() > 67108864 || pages.len() > 67108864 { return 0 }
+        std.bytes.validate_utf8(snapshot) ?? { return 0 }
+        let remaining: u64 = 200000
+        let index = std.SecureMap.with_capacity<str, Fields>(std.num.min(snapshot.len() / 64, 200000)) ?? { return 0 }
+        load_rows(snapshot, mut index) ?? { return 0 }
+        let reader = std.bytes.Reader.new(pages)
+        let out = std.json.Writer.new()
+        out.begin_array()
+        while !reader.is_empty() {
+            let .Some(n) = reader.u64_le() else { return 0 }
+            let .Some(body) = reader.take(n) else { return 0 }
+            std.bytes.validate_utf8(body) ?? { return 0 }
+            page(body, index, mut out, full != 0, mut remaining) ?? { return 0 }
+        }
+        out.end_array()
+        if out.len() > result.len() { return out.len() }
+        std.slice.copy_from(mut result, out.view_of())
+    }
+}
+
+
+@export("plex_inventory_abi")
+pub fn abi_version() -> u64 {
+    2
+}
