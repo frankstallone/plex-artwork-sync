@@ -37,6 +37,21 @@ def build_parser() -> argparse.ArgumentParser:
     sync.add_argument("--dry-run", action="store_true", help="Plan without uploads or state changes")
     sync.add_argument("--title", help="Target one exact Plex title")
     sync.add_argument("--force", action="store_true", help="Process --title even when it is unchanged")
+    audit = commands.add_parser("poster-audit", help="Measure the selected movie posters with Blood")
+    audit.add_argument("--section", default="Movies")
+    audit.add_argument("--below", type=int, default=500)
+    draft = commands.add_parser("poster-draft", allow_abbrev=False, help="Preview a Blood poster plan or explicitly submit it")
+    draft.add_argument("--section", default="Movies")
+    draft.add_argument("--title", required=True)
+    draft.add_argument("--year", type=int)
+    draft.add_argument("--mode", choices=("reimagine", "restore", "upscale"), default="reimagine")
+    draft.add_argument("--model", default="", help="Live Higgsfield image job type")
+    draft.add_argument("--resolution", default="2k")
+    draft.add_argument("--thinking-level", default="")
+    draft.add_argument("--brief", default="")
+    draft.add_argument("--execute", action="store_true", help="Allow a paid job and any reference upload")
+    draft.add_argument("--max-credits", help="Credit cap, decimal with up to six places")
+    draft.add_argument("--output", type=Path, help="Fresh local draft directory")
     return parser
 
 
@@ -45,7 +60,21 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if getattr(args, "force", False) and not getattr(args, "title", None):
         parser.error("--force requires --title")
+    if args.command == "poster-draft":
+        if args.execute and (args.output is None or not args.max_credits):
+            parser.error("--execute requires --output and --max-credits")
+        if args.year is not None and args.year <= 0:
+            parser.error("--year must be positive")
     try:
+        if args.command in {"poster-draft", "poster-audit"}:
+            from . import posters
+
+            try:
+                return posters.run(args, load_settings(args.config, args.state))
+            except ModuleNotFoundError as exc:
+                if exc.name != "PIL":
+                    raise
+                raise RuntimeError("Install the optional posters extra") from exc
         client = PlexClient
         if args.engine == "blood":
             from .blood import BloodPlex, load_library

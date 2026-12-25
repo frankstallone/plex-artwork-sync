@@ -144,3 +144,72 @@ RSS. Python accepts some additional numeric coercions and oversized inputs.
 The batch can fetch a subsequent section before rejecting a malformed earlier one.
 
 See [installed CLI measurements and limitations](experiment/CANDIDATE.md).
+
+## Blood poster audit and creative drafts
+
+These independent commands require the native build even when the inventory
+engine is Python. They never open the sync ledger, edit Plex, or automatically
+apply a result. The same macOS arm64 and Blood requirements above apply.
+Use a fresh environment and a trusted, authenticated official Higgsfield CLI
+on PATH for drafts. The audit only needs Plex.
+
+```sh
+V="$(mktemp -d)/consumer"
+python3 -m venv "$V"
+"$V/bin/python" -m pip install '.[posters]'
+"$V/bin/python" -m plex_artwork_sync.build_blood
+"$V/bin/python" experiment/test_posters.py -v
+higgsfield account status
+higgsfield model list
+higgsfield model get nano_banana_3 --json
+```
+
+For an authorized Plex library, replace the sample movie title and year with
+an exact match. If multiple editions share both, the command refuses to guess.
+These examples only audit or plan.
+
+```sh
+CLI="$V/bin/plex-artwork-sync"
+"$CLI" poster-audit --section Movies --below 500
+"$CLI" poster-draft --title "Example" --year 1988 --mode reimagine \
+  --model nano_banana_3 --thinking-level high --brief "Late-eighties theatrical illustration"
+"$CLI" poster-draft --title "Example" --year 1951 --mode reimagine \
+  --model seedream_v5_pro --brief "Hand-painted period lithography"
+"$CLI" poster-draft --title "Example" --year 2014 --mode restore
+"$CLI" poster-draft --title "Example" --year 2014 --mode upscale
+```
+
+- Audit measures the selected thumbnail response, which may be a CDN rendition.
+  Up to four readers inspect at most 512 KiB of headers per poster. Unreadable
+  images count as unavailable. Width alone cannot establish artistic quality.
+- Reimagine defaults to Seedream 5.0 Pro. It uses the title, year and brief
+  without uploading a reference. Restore requests fidelity to existing artwork.
+  Both use 2:3. Dedicated ByteDance upscale submits one original reference and
+  a resolution without a crop, prompt or aspect override. Resolution defaults
+  to 2k. New image job types can be selected with `--model` when their live
+  schemas support the selected parameters.
+- A plan calls only `model get` on Higgsfield. Explicit submission additionally
+  requires all of `--execute`, `--output` (a new directory under an existing
+  parent) and `--max-credits` (nonnegative decimal, at most six fractional
+  digits). Only execute when authorized to send the prompt and, for restore or
+  upscale, the selected image. The provider's estimate may upload that reference
+  even when the cap blocks generation. The cap checks the quoted price, not a
+  provider-side guarantee of final billing.
+- The native worker saves the original JPEG, PNG or WebP for reference jobs
+  (24 MiB and 40 megapixels maximum), requests a quote and submits at most
+  once. It writes a durable `result.json` receipt before submission, then
+  records the returned HTTPS result location. URL queries and fragments are
+  omitted from disk. The full URL is returned on stdout. A timeout or a
+  `submitting` receipt means the outcome may be uncertain. Inspect account
+  history before considering another job. Never delete the original for review.
+  Compare both posters at full size, especially typography, faces and credits.
+  Even a dedicated upscaler can invent lettering. There is no apply command.
+
+Blood owns selection, audit thresholds and ordering, prompt construction,
+schema and price checks, CLI argument construction, the provider process and
+the original and receipt files. The `ImageProvider` service can be swapped at
+build time. Higgsfield is the only live layer included. Python handles existing
+configuration, argument parsing, bounded authenticated GET requests, image
+codec validation with Pillow and the stdin/stdout bridge. It does not pass
+Plex credentials to the native worker. The worker uses a fresh header and raw
+payload over stdin, with no shell interpolation. Login stays with Higgsfield.

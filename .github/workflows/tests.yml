@@ -47,7 +47,8 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/consumer"
           source "$RUNNER_TEMP/consumer/bin/activate"
-          python -m pip install .
+          python -m pip install ".[posters]"
           python -m plex_artwork_sync.build_blood
           python -m unittest discover -s tests -v
           python experiment/test_candidate.py -v
+          python experiment/test_posters.py -v

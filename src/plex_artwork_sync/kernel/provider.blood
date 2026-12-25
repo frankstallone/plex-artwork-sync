@@ -1,0 +1,253 @@
+namespace plex_inventory
+
+@derive(std.Json)
+priv struct Plan {
+    title: str
+    year: i64
+    rating_key: str
+    mode: str
+    model: str
+    resolution: str
+    prompt: str
+    aspect_ratio: str
+    thinking_level: str
+    reference: bool
+}
+
+// The executable is resolved by the host. Model identifiers never become programs.
+priv fn run_cli(args: Vec<str>, seconds: u64) -> str needs { std.sys.Process } fails { Refused } {
+    let cmd = std.sys.command("higgsfield")
+    for value in args { std.sys.arg(mut cmd, value) }
+    std.sys.timeout(mut cmd, seconds * 1000000000)
+    let result = std.sys.Process.run(cmd) ?? {
+        fail Refused { message: "Higgsfield failed or timed out. Check account history before retrying" }
+    }
+    result.stdout.trim()
+}
+
+priv fn supported(schema: str, plan: Plan) fails { std.json.Bad, Refused } {
+    let validator = std.json.Pull.with_surrogates(schema, .Reject)
+    validator.skip_value()?
+    if !validator.at_end() { fail Refused { message: "Invalid model response" } }
+    let root = std.json.Cursor.new(schema)
+    if root.field("type")?.as_str()? != "image" || root.field("job_type")?.as_str()? != plan.model {
+        fail Refused { message: "Model identity or image type mismatch" }
+    }
+    let wanted: Map<str, str> = Map.new()
+    wanted.insert("resolution", plan.resolution.clone())
+    if !plan.prompt.is_empty() {
+        wanted.insert("prompt", plan.prompt.clone())
+        wanted.insert("aspect_ratio", "2:3")
+    }
+    if plan.reference { wanted.insert("image_references", "") }
+    if !plan.thinking_level.is_empty() { wanted.insert("thinking_level", plan.thinking_level.clone()) }
+    let fields = root.field("params")?
+    let seen: Set<str> = Set.new()
+    while fields.next_elem()? is .Some(field) {
+        let name = field.field("name")?.as_str()?
+        if !seen.insert(name.clone()) { fail Refused { message: "Repeated model parameter" } }
+        let .Some(value) = wanted.get_view(name) else {
+            if field.bool_or("required", false)? { fail Refused { message: "Unsupported required model input" } }
+            continue
+        }
+        let field_type = field.field("type")?.as_str()?
+        let expected = if name == "image_references" { "array" } else { "string" }
+        if field_type != expected && field_type != "${expected}|null" {
+            fail Refused { message: "Unexpected model input type" }
+        }
+        if field.opt_field("enum")? is .Some(options) {
+            let values = options.decode<Vec<str>>()?
+            if !values.contains(value) { fail Refused { message: "Unsupported value for $name" } }
+        }
+    }
+    for name in wanted.keys_view() {
+        if !seen.contains(name) { fail Refused { message: "Model lacks $name" } }
+    }
+}
+
+priv fn plan_for(opt: Options) -> Plan fails { Refused } {
+    let upscale = opt.mode == "upscale"
+    if !upscale && opt.mode != "restore" && opt.mode != "reimagine" {
+        fail Refused { message: "Unknown poster mode" }
+    }
+    let model = opt.model.clone()
+    if model.is_empty() {
+        model = if upscale { "bytedance_image_upscale" } else { "seedream_v5_pro" }
+    }
+    if !digits(opt.key) || opt.title.is_empty() || !valid_id(model) || !valid_id(opt.resolution) {
+        fail Refused { message: "Invalid movie, model ID or resolution" }
+    }
+    if !opt.thinking.is_empty() && !valid_id(opt.thinking) {
+        fail Refused { message: "Invalid thinking level" }
+    }
+    if upscale && (!opt.brief.is_empty() || !opt.thinking.is_empty()) {
+        fail Refused { message: "Upscale accepts only an original image and resolution" }
+    }
+    let prompt = ""
+    if opt.mode == "reimagine" {
+        let era = if opt.year > 0 { " (${opt.year})" } else { "" }
+        prompt = "Design an original vertical theatrical poster for ${opt.title}$era. Reflect the film's genre, release era and artistic intent. Use legible title lettering, no DVD packaging or unrelated branding. ${opt.brief}".trim()
+    } else if opt.mode == "restore" {
+        prompt = "Faithfully restore this original poster for ${opt.title}. Preserve its composition, typography, characters, colors and period texture. Avoid invented text and redesign. ${opt.brief}".trim()
+    }
+    Plan {
+        title: opt.title.clone(), year: opt.year, rating_key: opt.key.clone(), mode: opt.mode.clone(),
+        model: move model, resolution: opt.resolution.clone(), prompt: move prompt,
+        aspect_ratio: if upscale { "" } else { "2:3" },
+        thinking_level: opt.thinking.clone(), reference: opt.mode != "reimagine"
+    }
+}
+
+priv fn job_args(plan: Plan, original: str, submit: bool) -> Vec<str> {
+    let args: Vec<str> = ["generate", if submit { "create" } else { "cost" }, plan.model.clone(),
+                "--resolution", plan.resolution.clone()]
+    if !plan.prompt.is_empty() {
+        args.push("--prompt")
+        args.push(plan.prompt.clone())
+        args.push("--aspect_ratio")
+        args.push(plan.aspect_ratio.clone())
+    }
+    if !plan.thinking_level.is_empty() {
+        args.push("--thinking_level")
+        args.push(plan.thinking_level.clone())
+    }
+    if plan.reference {
+        args.push("--image-references")
+        args.push(original.clone())
+    }
+    if submit {
+        args.push("--wait")
+        args.push("--wait-timeout")
+        args.push("12m")
+    } else {
+        args.push("--json")
+    }
+    args
+}
+
+priv fn estimate(data: str) -> str fails { std.json.Bad, Refused } {
+    let root = std.json.Pull.with_surrogates(data, .Reject)
+    let scratch = std.bytes.Bytes.new()
+    let value = ""
+    root.enter_object()?
+    while root.next_field_key_bytes(mut scratch)? is .Some(name) {
+        if std.bytes.eq(name, "credits") {
+            if !value.is_empty() { fail Refused { message: "Ambiguous credit estimate" } }
+            value = std.text.from_utf8_slice(root.read_raw()?) ?? {
+                fail Refused { message: "Invalid credit estimate" }
+            }
+        } else {
+            root.skip_value()?
+        }
+    }
+    if !root.at_end() { fail Refused { message: "Trailing data after credit estimate" } }
+    if credits(value).is_none() { fail Refused { message: "Invalid or missing credit estimate" } }
+    value
+}
+
+// Changing providers requires a layer, not a change to the spending gate.
+priv service ImageProvider {
+    fn validate(plan: Plan) fails { std.json.Bad, Refused };
+    fn quote(plan: Plan, original: str) -> str fails { std.json.Bad, Refused };
+    fn submit(plan: Plan, original: str) -> str fails { Refused };
+}
+
+priv layer Higgsfield: ImageProvider needs { std.sys.Process } {
+    fn validate(plan: Plan) fails { std.json.Bad, Refused } {
+        let schema = run_cli(["model", "get", plan.model.clone(), "--json"], 30)?
+        supported(schema, plan)?
+    }
+
+    fn quote(plan: Plan, original: str) -> str fails { std.json.Bad, Refused } {
+        estimate(run_cli(job_args(plan, original, false), 120)?)?
+    }
+
+    fn submit(plan: Plan, original: str) -> str fails { Refused } {
+        run_cli(job_args(plan, original, true), 780)?
+    }
+}
+
+priv fn draft(opt: Options, image: [u8]) -> str needs { ImageProvider, std.sys.Fs }
+    fails { std.json.Bad, Refused, std.sys.IoError } {
+    let plan = plan_for(opt)?
+    ImageProvider.validate(plan)?
+    if !opt.execute { return std.json.encode(plan) }
+    let .Some(cap) = credits(opt.cap) else { fail Refused { message: "Specify a finite nonnegative credit cap" } }
+    if !opt.output.starts_with("/") { fail Refused { message: "Specify an absolute fresh output directory" } }
+    let original = ""
+    if plan.reference {
+        if image.len() == 0 || image.len() > 25165824 || (opt.extension != "jpg" && opt.extension != "png" && opt.extension != "webp") {
+            fail Refused { message: "Missing or invalid reference" }
+        }
+        original = std.path.join(opt.output, "original.${opt.extension}")
+    } else if image.len() != 0 {
+        fail Refused { message: "Reimagine cannot send a reference" }
+    }
+    std.sys.Fs.create_dir_mode(opt.output, 448) ?? {
+        fail Refused { message: "Use a fresh output directory in an existing parent" }
+    }
+    if plan.reference { std.sys.Fs.write_atomic(original, image)? }
+    let quote = ImageProvider.quote(plan, original)?
+    let .Some(price) = credits(quote) else { fail Refused { message: "Invalid estimate" } }
+    if price > cap { fail Refused { message: "Estimated $quote credits exceeds the requested cap" } }
+    let path = std.path.join(opt.output, "result.json")
+    let receipt = Receipt { plan: move plan, estimated_credits: move quote, max_credits: opt.cap.clone(),
+                            state: "submitting", result: "" }
+    std.sys.Fs.write_durable(path, std.json.encode(receipt), .Stable)?
+    let url = ImageProvider.submit(receipt.plan, original)?
+    if !url.starts_with("https://") || url.contains("\n") || url.contains(" ") || url.contains("@") {
+        fail Refused { message: "Uncertain submission. Check Higgsfield history before retrying" }
+    }
+    receipt.state = "generated"
+    // Signed query parameters may contain temporary access credentials.
+    receipt.result = url.split("?")[0].split("#")[0].clone()
+    std.sys.Fs.write_durable(path, std.json.encode(receipt), .Stable)?
+    // The full result is returned to the caller only.
+    receipt.result = url.clone()
+    std.json.encode(receipt)
+}
+
+@derive(std.Json)
+priv struct Receipt {
+    plan: Plan
+    estimated_credits: str
+    max_credits: str
+    state: str
+    result: str
+}
+
+test "the quote is a single unambiguous numeric price" {
+    assert estimate(r#"{"credits":2.50}"#)? == "2.50"
+    let repeated: Option<str> = try estimate(r#"{"credits":0,"cred\u0069ts":3}"#)
+    let invalid: Option<str> = try estimate(r#"{"credits":"0"}"#)
+    let trailing: Option<str> = try estimate(r#"{"credits":0}{}"#)
+    assert repeated.is_none() && invalid.is_none() && trailing.is_none()
+}
+
+test "upscale preserves aspect and needs one reference" {
+    let options = std.json.decode<Options>(r#"{"action":"draft","mode":"upscale","title":"A","key":"42"}"#)?
+    let plan = plan_for(options)?
+    let args = job_args(plan, "/tmp/example file.png", false)
+    assert plan.reference && plan.model == "bytedance_image_upscale"
+    assert !args.contains("--aspect_ratio") && !args.contains("--prompt")
+    assert args.contains("--image-references") && args.contains("/tmp/example file.png")
+}
+
+
+priv layer PreviewOnly: ImageProvider {
+    fn validate(plan: Plan) {}
+    fn quote(plan: Plan, original: str) -> str fails { Refused } {
+        fail Refused { message: "Unexpected quote" }
+    }
+    fn submit(plan: Plan, original: str) -> str fails { Refused } {
+        fail Refused { message: "Unexpected job" }
+    }
+}
+
+test "a plan requires neither price nor submission nor filesystem access" {
+    provide { PreviewOnly, std.sys.Fs.Empty } {
+        let options = std.json.decode<Options>(r#"{"action":"draft","mode":"restore","title":"A","key":"42"}"#)?
+        let result = draft(options, "")?
+        assert result.contains("Faithfully restore")
+    }
+}

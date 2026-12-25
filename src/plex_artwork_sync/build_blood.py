@@ -25,6 +25,10 @@ def main() -> None:
         subprocess.run(["blood", "build", "plex_inventory", "--emit", "cdylib",
                         "-o", str(output)], cwd=root, check=True)
         open_library(output)
+        poster = root / "posters"
+        subprocess.run(["blood", "build", "plex_inventory.main", "-o", str(poster)],
+                       cwd=root, check=True)
+        os.replace(poster, target.with_suffix(".posters"))
         os.replace(output, target)
     print(f"Installed {target}")
 

@@ -17,7 +17,7 @@ from plex_artwork_sync.state import Ledger
 
 
 @contextmanager
-def service(paths, delay=0):
+def service(paths, delay=0, *, fake_provider=False):
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -53,6 +53,9 @@ def service(paths, delay=0):
             raise RuntimeError("Use the test consumer venv")
         env = dict(HOME=tmp, PATH=os.defpath, NO_PROXY="*", PLEX_TOKEN="synthetic",
                    PYTHONPATH=str(HERE / "consumer"), FIXTURE_PORT=str(port), PYTHONNOUSERSITE="1")
+
+        if fake_provider:
+            env["PATH"] = str(home / "bin")
 
         def invoke(*args, engine="blood", status=0):
             requests.clear()
