@@ -108,3 +108,39 @@ Repository-specific guidance for coding agents and contributors lives in [`AGENT
 ## Caveat
 
 MediUX does not currently expose a stable public discovery API for this workflow. The adapter reads data embedded in MediUX's public movie and show pages. That boundary is isolated and tested, but a future MediUX page-schema change may require an adapter update.
+
+## Optional Blood inventory engine
+
+Python remains the default on all platforms. The opt-in native candidate targets
+Apple Silicon running macOS 15+ with Python 3.11+, SQLite JSON functions,
+Clang 16+ and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)
+already on PATH. From the repository root, install into a new venv.
+
+```sh
+V="$(mktemp -d)/consumer"
+python3 -m venv "$V"
+"$V/bin/python" -m pip install .
+"$V/bin/python" -m plex_artwork_sync.build_blood
+"$V/bin/plex-artwork-sync" --help
+"$V/bin/python" experiment/test_candidate.py -v
+```
+
+The portable wheel includes source. The local build tests, checks and compiles it
+into the venv, keyed by source digest and verified against ABI 2. Rebuild on
+upgrade. The tests use loopback HTTP and temporary state. For a configured
+installation, put `--engine blood` before the command, as in
+`plex-artwork-sync --engine blood diff`. Omit the switch or select
+`--engine python` to roll back without converting state.
+
+Blood reads raw library pages and the SQLite JSON snapshot. It returns only
+changes unless full inventory is required for a baseline, exact-title targeting
+or post-upload refresh. Python owns the section directory, HTTP, selection,
+MediUX, logging and all writes. There is no automatic fallback. An unavailable
+library, invalid native result, malformed data or exceeded limit fails the
+command. Each framed page batch, snapshot and returned JSON has a 64 MiB limit.
+The native scan accepts up to 200,000 records per side, signed 64-bit integers,
+valid UTF-8 and the documented Plex field types. These bounds do not cap process
+RSS. Python accepts some additional numeric coercions and oversized inputs.
+The batch can fetch a subsequent section before rejecting a malformed earlier one.
+
+See [installed CLI measurements and limitations](experiment/CANDIDATE.md).

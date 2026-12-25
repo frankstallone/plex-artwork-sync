@@ -59,6 +59,8 @@ OUT="$(mktemp -d)"
   mkdir -p build
   blood build inventory --emit cdylib --emit-header build/inventory.h -o build/libinventory.dylib
 )
+# For current checkouts use a disposable consumer venv for PY and FIXTURE_CLI.
+"$PY" -m plex_artwork_sync.build_blood
 "$PY" -m unittest discover -s tests -v
 "$PY" experiment/verify.py
 "$PY" experiment/test_experiment.py -v

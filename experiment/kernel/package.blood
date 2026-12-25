@@ -1,6 +1,6 @@
 Package {
     name: "inventory"
     version: "0.1.0"
-    ffi: Ffi { symbols: ["inventory_diff_v1", "plex_diff_v1"] }
+    ffi: Ffi { symbols: ["inventory_diff_v1"] }
     toolchain: "0.0.22"
 }

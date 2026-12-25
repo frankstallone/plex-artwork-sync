@@ -19,6 +19,7 @@ priv fn load_rows(data: [u8], mut index: std.SecureMap<str, Fields>) fails { std
     let p = std.json.Pull.with_surrogates(data, .Reject)
     p.enter_array()?
     while p.next_elem_kind()?.is_some() {
+        if index.len() >= 200000 { fail Malformed { at: p.offset() } }
         p.enter_array()?
         advance(mut p)?
         let key = p.read_str()?
@@ -36,6 +37,7 @@ priv fn load_rows(data: [u8], mut index: std.SecureMap<str, Fields>) fails { std
         advance(mut p)?
         let updated = p.read_i64()?
         if p.next_elem_kind()?.is_some() { fail Malformed { at: p.offset() } }
+        if index.contains(key) { fail Malformed { at: p.offset() } }
         index.insert(move key, Fields { kind: move kind, title: move title, year, tmdb, added, updated })
     }
     if !p.at_end() { fail Malformed { at: p.offset() } }
@@ -67,12 +69,14 @@ priv fn number(mut p: std.json.Pull) -> i64 fails { std.json.Bad, Malformed, std
     p.read_i64()?
 }
 
-priv fn metadata(mut p: std.json.Pull, index: std.SecureMap<str, Fields>, mut out: std.json.Writer)
+priv fn metadata(mut p: std.json.Pull, index: std.SecureMap<str, Fields>, mut out: std.json.Writer, full: bool, mut remaining: u64)
     fails { std.json.Bad, Malformed, std.Overflow } {
     let scratch = std.bytes.Bytes.new()
     p.enter_array()?
     while p.next_elem_kind()?.is_some() {
         p.enter_object()?
+        if remaining == 0 { fail Malformed { at: p.offset() } }
+        remaining -= 1
         let key: Option<str> = .None
         let kind: Option<str> = .None
         let title: Option<str> = .None
@@ -118,8 +122,12 @@ priv fn metadata(mut p: std.json.Pull, index: std.SecureMap<str, Fields>, mut ou
         let fields = Fields { kind: move m, title: move t, year, tmdb: id, added, updated }
         let flag: u64 = 1
         if index.get_view(k) is .Some(previous) {
-            if previous == fields { continue }
-            flag = 2
+            if previous == fields {
+                if !full { continue }
+                flag = 0
+            } else {
+                flag = 2
+            }
         }
         out.begin_array()
         out.u64(flag)
@@ -134,7 +142,7 @@ priv fn metadata(mut p: std.json.Pull, index: std.SecureMap<str, Fields>, mut ou
     }
 }
 
-priv fn page(data: [u8], index: std.SecureMap<str, Fields>, mut out: std.json.Writer)
+priv fn page(data: [u8], index: std.SecureMap<str, Fields>, mut out: std.json.Writer, full: bool, mut remaining: u64)
     fails { std.json.Bad, Malformed, std.Overflow } {
     let p = std.json.Pull.with_surrogates(data, .Reject)
     let scratch = std.bytes.Bytes.new()
@@ -153,7 +161,7 @@ priv fn page(data: [u8], index: std.SecureMap<str, Fields>, mut out: std.json.Wr
             if std.bytes.eq(field, "Metadata") {
                 if seen_metadata { fail Malformed { at: p.offset() } }
                 seen_metadata = true
-                metadata(mut p, index, mut out)?
+                metadata(mut p, index, mut out, full, mut remaining)?
             } else {
                 p.skip_value()?
             }
@@ -164,10 +172,13 @@ priv fn page(data: [u8], index: std.SecureMap<str, Fields>, mut out: std.json.Wr
 
 // Zero rejects the entire batch. Otherwise return the required JSON output size.
 // Each HTTP response has its own length, so malformed pages cannot join together.
-@export("plex_diff_v1")
-pub fn plex_diff(snapshot: [u8], pages: [u8], mut result: [u8]) -> u64 {
+@export("plex_diff_v2")
+pub fn plex_diff(snapshot: [u8], pages: [u8], full: u8, mut result: [u8]) -> u64 {
     provide { std.sys.Host } {
-        let index = std.SecureMap.with_capacity<str, Fields>(snapshot.len() / 64) ?? { return 0 }
+        if snapshot.len() > 67108864 || pages.len() > 67108864 { return 0 }
+        std.bytes.validate_utf8(snapshot) ?? { return 0 }
+        let remaining: u64 = 200000
+        let index = std.SecureMap.with_capacity<str, Fields>(std.num.min(snapshot.len() / 64, 200000)) ?? { return 0 }
         load_rows(snapshot, mut index) ?? { return 0 }
         let reader = std.bytes.Reader.new(pages)
         let out = std.json.Writer.new()
@@ -175,10 +186,17 @@ pub fn plex_diff(snapshot: [u8], pages: [u8], mut result: [u8]) -> u64 {
         while !reader.is_empty() {
             let .Some(n) = reader.u64_le() else { return 0 }
             let .Some(body) = reader.take(n) else { return 0 }
-            page(body, index, mut out) ?? { return 0 }
+            std.bytes.validate_utf8(body) ?? { return 0 }
+            page(body, index, mut out, full != 0, mut remaining) ?? { return 0 }
         }
         out.end_array()
         if out.len() > result.len() { return out.len() }
         std.slice.copy_from(mut result, out.view_of())
     }
+}
+
+
+@export("plex_inventory_abi")
+pub fn abi_version() -> u64 {
+    2
 }

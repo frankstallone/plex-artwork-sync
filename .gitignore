@@ -8,3 +8,4 @@ dist/
 config.toml
 *.sqlite
 *.log
+.blood/

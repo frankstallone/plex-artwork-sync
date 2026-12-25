@@ -3,10 +3,13 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import sqlite3
+from functools import partial
 from pathlib import Path
 
 from .config import load_settings
 from .mediux import MediuxClient
+from .models import DiffResult
 from .plex import PlexClient
 from .state import Ledger
 from .sync import SyncService
@@ -21,6 +24,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--config", type=Path, help="Config TOML path")
     parser.add_argument("--state", type=Path, help="SQLite state path")
+    parser.add_argument(
+        "--engine", choices=("python", "blood"), default="python",
+        help="Inventory parser and diff engine (default: python, blood requires local build)",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("baseline", help="Snapshot Plex without changing artwork")
@@ -39,22 +46,29 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "force", False) and not getattr(args, "title", None):
         parser.error("--force requires --title")
     try:
+        client = PlexClient
+        if args.engine == "blood":
+            from .blood import BloodPlex, load_library
+
+            load_library()
+            client = BloodPlex
         settings = load_settings(args.config, args.state)
         _configure_logging(settings.log_path)
         ledger = Ledger(settings.state_path)
-        plex = PlexClient(settings.plex_url, settings.plex_token)
         try:
+            plex = client(settings.plex_url, settings.plex_token)
+            scan = partial(plex.scan, ledger) if args.engine == "blood" else None
             if args.command == "baseline":
                 inventory = plex.inventory()
                 ledger.baseline(inventory)
                 _emit(f"Baseline saved: {len(inventory)} Plex movies and shows")
                 return 0
             if args.command == "diff":
-                return _show_diff(ledger, plex)
+                return _show_diff(scan(False).diff if scan else ledger.diff(plex.inventory()))
             if args.command == "runs":
                 return _show_runs(ledger)
             artwork = MediuxClient(settings.creators)
-            report = SyncService(plex, artwork, ledger).run(
+            report = SyncService(plex, artwork, ledger, scan=scan).run(
                 dry_run=args.dry_run,
                 title=args.title,
                 force=args.force,
@@ -62,13 +76,12 @@ def main(argv: list[str] | None = None) -> int:
             return _show_report(report, args.dry_run)
         finally:
             ledger.close()
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
         _emit(f"Error: {error}", error=True)
         return 1
 
 
-def _show_diff(ledger: Ledger, plex: PlexClient) -> int:
-    diff = ledger.diff(plex.inventory())
+def _show_diff(diff: DiffResult) -> int:
     if diff.needs_baseline:
         _emit("No baseline yet. Run: plex-artwork-sync baseline")
         return 2
@@ -126,7 +139,8 @@ def _configure_logging(path: Path) -> None:
 
 def _emit(message: str, *, error: bool = False) -> None:
     print(message, file=sys.stderr if error else sys.stdout)
-    (LOGGER.error if error else LOGGER.info)(message)
+    if LOGGER.handlers:
+        (LOGGER.error if error else LOGGER.info)(message)
 
 
 if __name__ == "__main__":

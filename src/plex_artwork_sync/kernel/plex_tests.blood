@@ -7,7 +7,7 @@ test "raw metadata returns only changed or new items in response order" {
     pages.push_u64_le(page.len())
     pages.push_str(page)
     let output = Vec.filled<u8>(512, 0)
-    let n = plex_diff(prior, pages, mut output.items.slice_mut(0, 512))
+    let n = plex_diff(prior, pages, 0, mut output.items.slice_mut(0, 512))
     assert n > 0
     assert std.bytes.eq(output.view_of()[0..n], r#"[[2,"1","movie","B",null,22,0,0]]"#)
 }
@@ -15,16 +15,16 @@ test "raw metadata returns only changed or new items in response order" {
 test "report required output size and reject trailing or truncated bytes" {
     let output = Vec.filled<u8>(4, 99)
     let pages = std.bytes.Bytes.new()
-    assert plex_diff("[]", pages, mut output.items.slice_mut(0, 1)) == 2
+    assert plex_diff("[]", pages, 0, mut output.items.slice_mut(0, 1)) == 2
     assert output[0] == 99
     pages.push_u64_le(2)
     pages.push_str("{}")
-    assert plex_diff("[]", pages, mut output.items.slice_mut(0, 4)) == 2
+    assert plex_diff("[]", pages, 0, mut output.items.slice_mut(0, 4)) == 2
     assert output[0] == '[' && output[1] == ']'
     pages.push_byte(1)
-    assert plex_diff("[]", pages, mut output.items.slice_mut(0, 4)) == 0
+    assert plex_diff("[]", pages, 0, mut output.items.slice_mut(0, 4)) == 0
     pages.clear()
     pages.push_u64_le(3)
     pages.push_str("{}x")
-    assert plex_diff("[]", pages, mut output.items.slice_mut(0, 4)) == 0
+    assert plex_diff("[]", pages, 0, mut output.items.slice_mut(0, 4)) == 0
 }

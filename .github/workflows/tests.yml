@@ -19,3 +19,35 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: PYTHONPATH=src python -m unittest discover -s tests -v
+      - run: |
+          python -m pip install .
+          cd "$RUNNER_TEMP"
+          plex-artwork-sync --help
+  native:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install pinned compiler in runner temp
+        run: |
+          test "$(uname -m)" = arm64
+          cd "$RUNNER_TEMP"
+          mkdir blood
+          cd blood
+          release=https://github.com/anomalyco/blood/releases/download/v0.0.22
+          archive=blood-0.0.22-macos-arm64.tar.gz
+          curl -fsSLO "$release/$archive"
+          curl -fsSLO "$release/SHA256SUMS.txt"
+          grep "  $archive$" SHA256SUMS.txt | shasum -a 256 -c -
+          tar -xzf "$archive"
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Build and test the installed native CLI
+        run: |
+          python -m venv "$RUNNER_TEMP/consumer"
+          source "$RUNNER_TEMP/consumer/bin/activate"
+          python -m pip install .
+          python -m plex_artwork_sync.build_blood
+          python -m unittest discover -s tests -v
+          python experiment/test_candidate.py -v

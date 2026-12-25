@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Protocol
 
-from .models import ArtworkSet, MediaItem, SyncReport
+from .models import ArtworkSet, InventoryScan, MediaItem, SyncReport
 from .state import Ledger
 
 
@@ -19,7 +20,11 @@ class ArtworkPort(Protocol):
 
 
 class SyncService:
-    def __init__(self, plex: PlexPort, artwork: ArtworkPort, ledger: Ledger) -> None:
+    def __init__(
+        self, plex: PlexPort, artwork: ArtworkPort, ledger: Ledger, *,
+        scan: Callable[[bool], InventoryScan] | None = None,
+    ) -> None:
+        self.scan = scan
         self.plex = plex
         self.artwork = artwork
         self.ledger = ledger
@@ -31,8 +36,12 @@ class SyncService:
         title: str | None = None,
         force: bool = False,
     ) -> SyncReport:
-        inventory = self.plex.inventory()
-        diff = self.ledger.diff(inventory)
+        if self.scan is None:
+            inventory = self.plex.inventory()
+            diff = self.ledger.diff(inventory)
+        else:
+            result = self.scan(bool(title))
+            inventory, diff = result.inventory, result.diff
         if diff.needs_baseline and not (title and force):
             if not dry_run:
                 self.ledger.baseline(inventory)

@@ -1,10 +1,9 @@
 """Batch raw Plex library pages and a single SQLite JSON snapshot for Blood."""
-import ctypes as C
 import json
 import struct
-from functools import cache, cached_property
+from functools import cached_property
 
-from native import library
+from plex_artwork_sync.blood import compare as native_compare
 from plex_artwork_sync.models import DiffEntry, DiffResult, MediaItem
 from plex_artwork_sync.plex import PlexClient
 from plex_artwork_sync.state import Ledger
@@ -56,33 +55,15 @@ def snapshot(db):
     """).fetchone()[0]
 
 
-@cache
-def kernel():
-    func = library().plex_diff_v1
-    func.argtypes = [C.c_char_p, C.c_size_t, C.c_char_p, C.c_size_t, C.c_void_p, C.c_size_t]
-    func.restype = C.c_uint64
-    return func
-
-
 class UnsupportedPage(ValueError):
     pass
 
 
 def compare(prior, pages):
-    # Allow dense diffs without rerunning the parser for ordinary Plex records.
-    size = max(4096, len(pages) // 2)
-    for _ in range(2):
-        output = C.create_string_buffer(size)
-        n = kernel()(prior, len(prior), pages, len(pages), output, size)
-        trap = library().blood_last_trap_code()
-        if trap:
-            raise RuntimeError(f"Blood JSON diff trapped ({trap})")
-        if not n:
-            raise UnsupportedPage("Blood could not decode the inventory")
-        if n <= size:
-            return output[:n]
-        size = n
-    raise RuntimeError("Unstable Blood JSON output length")
+    try:
+        return native_compare(prior, pages)
+    except ValueError as error:
+        raise UnsupportedPage(str(error)) from error
 
 
 def decode(data):

@@ -23,3 +23,6 @@ plex-artwork-sync = "plex_artwork_sync.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+plex_artwork_sync = ["kernel/*.blood"]
