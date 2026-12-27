@@ -27,7 +27,7 @@ At 50,000 rows and 500 changes the prepacked comparison processed 27.91 million 
 
 ## What ran
 
-The starting point was clean `main` at `fa8ff46c1895fea26288d1c58942cafeb5e1b292`, equal to `origin/main`. This worktree is on `experiment/blood-inventory`. The normal package, CLI script, schema and existing tests are unchanged. The comparison ran on an Apple M4 Pro Mac mini with 64 GiB, macOS 27.2.1 arm64, the installed CLI's CPython 3.14.11, Apple Clang 21.0.0 and release-mode Blood 0.0.22 (#609f4152, store #97d9c993). The package pins that toolchain.
+The starting point was clean `main` at `fa8ff46c1895fea26288d1c58942cafeb5e1b292`, equal to `origin/main`. That experiment ran on `experiment/blood-inventory` and left the normal package, CLI script, schema and existing tests unchanged. The comparison ran on an Apple M4 Pro Mac mini with 64 GiB, macOS 27.2.1 arm64, the installed CLI's CPython 3.14.11, Apple Clang 21.0.0 and release-mode Blood 0.0.22 (#609f4152, store #97d9c993). The [current build](../README.md#optional-blood-inventory-engine) pins Blood 0.0.24.
 
 Before implementing the native library, I measured the Python checkout with a separate copy of the fixture harness. [Raw baseline](results/before.csv) and [profiles of 2,000](results/profile-2000.txt) and [50,000 items](results/profile-50000.txt) are included. With 50,000 items and 20 changes, a profiled dry run spent 222 ms in Plex inventory retrieval, JSON parsing and model creation, 67 ms in diff including SQL, and 10 ms in MediUX lookups including ranking. These are cumulative profiler times, with profiler overhead. Reading SQLite rows alone took 35.1 ms median at 50,000 rows and 1% changes. Even on loopback, creator selection applied to only a few items. Diff had measurable CPU cost across the whole inventory and a single clean batch boundary.
 
@@ -45,15 +45,17 @@ Only the experiment substitutes a Ledger subclass, before importing the CLI. Pyt
 
 ## Reproduce on this Mac
 
-Run from the experimental worktree root. The installed console entry point is used unchanged. On a different Mac, point `FIXTURE_CLI` at a matching virtual environment's console script and use its interpreter. The following commands keep fresh results separate from the evidence committed here.
+From the checkout root, use Blood 0.0.24 and a disposable virtual environment.
+Keep the historical results intact by writing new measurements outside the checkout.
 
 ```sh
 set -e
-export PATH="$HOME/.blood/bin:$PATH"
-PY="$HOME/.local/share/plex-artwork-sync/venv/bin/python"
-export FIXTURE_CLI="$HOME/.local/bin/plex-artwork-sync"
-export PYTHONPATH=src
 OUT="$(mktemp -d)"
+python3 -m venv "$OUT/consumer"
+PY="$OUT/consumer/bin/python"
+"$PY" -m pip install .
+export FIXTURE_CLI="$OUT/consumer/bin/plex-artwork-sync"
+export PYTHONPATH=src
 "$PY" -m unittest discover -s tests -v
 "$PY" experiment/measure.py "$OUT/before.csv" --baseline
 (
@@ -65,6 +67,7 @@ OUT="$(mktemp -d)"
   mkdir -p build
   blood build inventory --emit cdylib --emit-header build/inventory.h -o build/libinventory.dylib
 )
+"$PY" -m plex_artwork_sync.build_blood
 "$PY" experiment/verify.py
 "$PY" experiment/test_experiment.py -v
 "$PY" -m compileall -q src tests experiment
