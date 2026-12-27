@@ -28,8 +28,9 @@ choose another file. A missing explicit file stops the command.
 
 Audits and poster drafts require the native build and Pillow. On Apple silicon
 with macOS 15+, Clang 16+, SQLite JSON functions and
-[Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) on PATH,
-run these commands in the same environment. Rebuild after upgrades.
+[Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) on PATH,
+run these commands in the same environment. After an upgrade, reinstall the
+package and rebuild both the inventory library and the poster executable.
 
 ```sh
 python -m pip install '.[posters]'

@@ -7,6 +7,8 @@ from pathlib import Path
 
 from .blood import SOURCES, library_path, open_library
 
+BLOOD_VERSION = "0.0.24"
+
 
 def main() -> None:
     target = library_path()
@@ -15,8 +17,8 @@ def main() -> None:
         root = Path(tmp)
         # Check the installed compiler before entering the pinned package.
         version = subprocess.check_output(["blood", "--version"], cwd=root, text=True)
-        if version.split()[:2] != ["blood", "0.0.22"]:
-            raise RuntimeError("Install Blood 0.0.22 first")
+        if version.split()[:2] != ["blood", BLOOD_VERSION]:
+            raise RuntimeError(f"Install Blood {BLOOD_VERSION} first")
         for source in SOURCES.glob("?*.blood"):
             shutil.copyfile(source, root / source.name)
         for action in ("test", "check", "lint"):

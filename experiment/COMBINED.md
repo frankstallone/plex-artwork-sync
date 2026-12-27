@@ -23,13 +23,13 @@ With 500 changes among 50,000 rows the combined pipeline processed 2.08 million 
 
 ## Implementation and limits
 
-[Blood](kernel/plex.blood) consumes the original JSON bytes of each Plex library metadata response, framed with an eight-byte length per HTTP body. It uses the standard library streaming JSON reader, builds a seeded map of prior rating keys, skips records without a TMDB ID, and returns only ordered new and changed rows. A repeated key can produce several results. It compares the same six fields as Ledger.diff, retaining the first TMDB GUID and distinguishing missing years from the string "0".
+[Blood](../src/plex_artwork_sync/kernel/plex.blood) consumes the original JSON bytes of each Plex library metadata response, framed with an eight-byte length per HTTP body. It uses the standard library streaming JSON reader, builds a seeded map of prior rating keys, skips records without a TMDB ID, and returns only ordered new and changed rows. A repeated key can produce several results. It compares the same six fields as Ledger.diff, retaining the first TMDB GUID and distinguishing missing years from the string "0".
 
 [Python](combined.py) handles HTTP routing (including the small directory listing), configuration, MediUX, selection, retry policy and all state changes. It sends a single SQLite JSON1 aggregate as the prior snapshot. Both per-row Python packing loops from the first experiment are gone. SQLite still serializes the snapshot, Python concatenates the raw response bytes, and Python decodes the returned changes. Dense changes require more output and more Python objects.
 
 The implementation caches the source pages for any operation that actually needs the full inventory. Baseline creation, exact-title scanning and post-upload refresh use the existing Python parser on those bytes without repeating HTTP requests. These paths are outside the timed fast path. Because the experiment batches pages, it can issue a later library GET before detecting an invalid earlier response. No live service behavior was tested.
 
-CombinedLedger can replay unusual wire values (such as integers outside signed 64-bit range) in Python when Blood rejects a batch. The timed runs and CLI integration tests use StrictLedger, so a rejection fails the run. The shared library also reports traps separately. The native implementation requires SQLite JSON functions and Blood 0.0.22. There is no change to the installed tool or to production code.
+CombinedLedger can replay unusual wire values (such as integers outside signed 64-bit range) in Python when Blood rejects a batch. The timed runs and CLI integration tests use StrictLedger, so a rejection fails the run. The shared library also reports traps separately. These measurements used SQLite JSON functions and Blood 0.0.22. The [current build](../README.md#optional-blood-inventory-engine) pins Blood 0.0.24.
 
 ## Method
 
@@ -41,15 +41,17 @@ The pipeline timings start from identical in-memory Plex response bytes and an i
 
 ## Reproduce
 
-From the experimental worktree root on the Mac mini, with the installed command and compiler available, run the following. The output directory is disposable.
+From the checkout root, use Blood 0.0.24 and a disposable virtual environment.
+Keep the historical results intact by writing new measurements outside the checkout.
 
 ```sh
 set -e
-export PATH="$HOME/.blood/bin:$PATH"
-PY="$HOME/.local/share/plex-artwork-sync/venv/bin/python"
-export FIXTURE_CLI="$HOME/.local/bin/plex-artwork-sync"
-export PYTHONPATH=src
 OUT="$(mktemp -d)"
+python3 -m venv "$OUT/consumer"
+PY="$OUT/consumer/bin/python"
+"$PY" -m pip install .
+export FIXTURE_CLI="$OUT/consumer/bin/plex-artwork-sync"
+export PYTHONPATH=src
 (
   cd experiment/kernel
   blood --version
@@ -59,7 +61,6 @@ OUT="$(mktemp -d)"
   mkdir -p build
   blood build inventory --emit cdylib --emit-header build/inventory.h -o build/libinventory.dylib
 )
-# For current checkouts use a disposable consumer venv for PY and FIXTURE_CLI.
 "$PY" -m plex_artwork_sync.build_blood
 "$PY" -m unittest discover -s tests -v
 "$PY" experiment/verify.py

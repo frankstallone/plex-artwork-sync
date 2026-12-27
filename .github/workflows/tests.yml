@@ -36,11 +36,11 @@ jobs:
           cd "$RUNNER_TEMP"
           mkdir blood
           cd blood
-          release=https://github.com/anomalyco/blood/releases/download/v0.0.22
-          archive=blood-0.0.22-macos-arm64.tar.gz
-          curl -fsSLO "$release/$archive"
-          curl -fsSLO "$release/SHA256SUMS.txt"
-          grep "  $archive$" SHA256SUMS.txt | shasum -a 256 -c -
+          version=0.0.24
+          archive="blood-$version-macos-arm64.tar.gz"
+          sha256=092cfc0b1a1b47b59e237d0ccf419a0c39ccc57e2f88b348fea947490574fac7
+          curl -fsSLO --retry 3 "https://github.com/anomalyco/blood/releases/download/v$version/$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 -c -
           tar -xzf "$archive"
           echo "$PWD" >> "$GITHUB_PATH"
       - name: Build and test the installed native CLI
@@ -53,3 +53,9 @@ jobs:
           python experiment/test_candidate.py -v
           python experiment/test_posters.py -v
           python experiment/test_artwork.py -v
+      - name: Test the experimental inventory kernel
+        working-directory: experiment/kernel
+        run: |
+          blood test
+          blood check
+          blood lint
